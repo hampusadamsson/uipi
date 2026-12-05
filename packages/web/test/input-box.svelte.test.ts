@@ -161,10 +161,10 @@ describe("composer send", () => {
     expect(send.getAttribute("title")).toBe("Send");
 
     // it lives inside the field's wrapper, not beside it, and the field
-    // reserves room so text cannot run under it
+    // reserves room so text cannot run under it (mic + send, so `pr-20`)
     const field = textarea();
     expect(field.parentElement!.contains(send)).toBe(true);
-    expect(field.className).toContain("pr-12");
+    expect(field.className).toContain("pr-20");
 
     // empty box: nothing to send, so the control is inert
     expect(button("Send").disabled).toBe(true);

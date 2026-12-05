@@ -1,15 +1,33 @@
 <script lang="ts">
   import { ui } from "$lib/state.svelte";
+  import { createDictation, dictationBlocker } from "$lib/dictation";
   import { Button } from "$lib/components/ui/button/index.js";
   import { Textarea } from "$lib/components/ui/textarea/index.js";
   import { Badge } from "$lib/components/ui/badge/index.js";
   import XIcon from "@lucide/svelte/icons/x";
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import SquareIcon from "@lucide/svelte/icons/square";
+  import MicIcon from "@lucide/svelte/icons/mic";
+  import MicOffIcon from "@lucide/svelte/icons/mic-off";
 
   let { sessionId }: { sessionId: string } = $props();
 
   let text = $state("");
+  /**
+   * The tail of {@link text} that came from dictation.
+   *
+   * Kept apart from what was typed because the recogniser reports the whole
+   * transcript each time: replacing this segment is what keeps words from
+   * doubling, while anything the reader typed before or after it survives.
+   */
+  let dictated = $state("");
+  /** Where in {@link text} that segment starts. */
+  let dictatedAt = $state(0);
+  let dictating = $state(false);
+  let dictationNote = $state<string | null>(null);
+  // Decided once: neither condition can change while the page is open.
+  const speechBlocker = dictationBlocker();
+  const speechAvailable = speechBlocker === null;
   let ta = $state<{ ref?: HTMLTextAreaElement | null; $$bindings?: string } | undefined>(undefined);
   const taEl = $derived(ta?.ref as HTMLTextAreaElement | undefined);
 
@@ -131,6 +149,74 @@
   function refocus() {
     requestAnimationFrame(() => taEl?.focus());
   }
+
+  // ------------------------------------------------------------- dictation
+
+  /**
+   * Write the dictated segment into the composer, leaving the rest of the field
+   * alone.
+   *
+   * The recogniser reports the whole transcript of the current run on every
+   * update, so the segment is *replaced*, never appended. Anything typed after
+   * dictation started stays where it is: `dictatedAt` is where the written
+   * segment sits, and the text behind it is kept verbatim.
+   */
+  function onDictationText(spoken: string) {
+    const tail = text.slice(dictatedAt + dictated.length);
+    const head = text.slice(0, dictatedAt);
+    // A leading space only when there is something to separate from.
+    const segment = spoken && head && !/\s$/.test(head) ? ` ${spoken}` : spoken;
+    dictated = segment;
+    text = `${head}${segment}${tail}`;
+    autosize();
+  }
+
+  let dictation: ReturnType<typeof createDictation> | null = null;
+
+  function toggleDictation() {
+    if (dictation?.listening) {
+      dictation.stop();
+      return;
+    }
+    // Insert at the caret, but only when the caret is really in this field.
+    // An unfocused textarea still reports `selectionStart: 0`, and dictating
+    // over the start of an existing prompt is not what anyone means by
+    // "dictate" — appending is.
+    const caret = taEl && document.activeElement === taEl ? taEl.selectionStart : null;
+    dictatedAt = caret ?? text.length;
+    dictated = "";
+    dictationNote = null;
+    dictation ??= createDictation({
+      onText: onDictationText,
+      onStop: (reason) => {
+        dictating = false;
+        // The transcript stays: it is the reader's words, and losing it on stop
+        // would be the one unforgivable behaviour here. It stops being a
+        // replaceable segment, though — the next run appends after it.
+        dictatedAt += dictated.length;
+        dictated = "";
+        if (reason) dictationNote = reason;
+      },
+      onState: (state) => {
+        dictating = state === "listening";
+      },
+    });
+    dictation.start();
+  }
+
+  // A composer that goes away must let go of the microphone; a browser that
+  // keeps it open leaves the tab indicator on and blocks other apps.
+  $effect(() => () => dictation?.dispose());
+
+  const dictationHelp = $derived(
+    speechBlocker === "insecure"
+      ? "Dictation needs https:// or localhost — this page is neither."
+      : speechBlocker === "unsupported"
+        ? "This browser has no speech recognition — try Chrome, Edge or Safari."
+        : dictating
+          ? "Stop dictation"
+          : "Dictate a prompt",
+  );
 </script>
 
 <div class="border-t border-border px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
@@ -183,11 +269,11 @@
     </div>
   {/if}
   <div class="relative">
-    <!-- The submit control sits inside the field, bottom-right: one surface
-         instead of a field plus a button beside it, so the composer is shorter
-         and the eye never travels to a second box. `pr-12` reserves the strip
-         the button occupies — 48px covers the 44px touch target the coarse
-         pointer rule gives an icon button — so text never runs under it. -->
+    <!-- Two controls inside the field, bottom-right: one surface instead of a
+         field plus a button row beneath it, so the composer stays short and the
+         eye never travels to a second box. `pr-20` reserves the strip they
+         occupy — 2 × 44px of touch target plus its gutter — so text never runs
+         under them. -->
     <Textarea
       bind:this={ta}
       bind:value={text}
@@ -196,14 +282,33 @@
       rows={2}
       enterkeyhint="send"
       autocomplete="off"
-      placeholder="…"
-      class="min-h-11 max-h-40 resize-none text-chat pr-12"
+      placeholder={dictating ? "listening…" : "…"}
+      aria-describedby={dictationNote ? "dictation-note" : undefined}
+      class="min-h-11 max-h-40 resize-none text-chat pr-20"
     ></Textarea>
     <!-- Vertically centered against the field rather than pinned to a corner:
-         the coarse-pointer floor makes the button 44px tall, exactly the
+         the coarse-pointer floor makes each button 44px tall, exactly the
          field's own min-height, so any `bottom-*` offset would poke out of the
          top. `inset-y-0` + `items-center` cannot. -->
-    <div class="pointer-events-none absolute inset-y-0 right-1 flex items-center">
+    <div class="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-1">
+      <!-- Dictation sits beside Send, not in a menu: it is a one-tap control
+           like the microphone on a keyboard, and a disabled state on an
+           unsupported browser is a clearer answer than a hidden control that
+           makes the feature look missing. -->
+      <Button
+        variant={dictating ? "destructive" : "ghost"}
+        size="icon-sm"
+        class="pointer-events-auto"
+        aria-label={dictationHelp}
+        aria-pressed={dictating}
+        title={dictationHelp}
+        disabled={!speechAvailable}
+        onclick={toggleDictation}
+        data-testid="mic"
+      >
+        {#if speechAvailable}<MicIcon class={dictating ? "animate-pulse" : ""} />{:else}<MicOffIcon
+          />{/if}
+      </Button>
       {#if runState === "idle"}
         <!-- A symbol, not the word: at this size the glyph is unambiguous and
              the label would be wider than the field's own margin. -->
@@ -231,4 +336,11 @@
       {/if}
     </div>
   </div>
+  {#if dictationNote}
+    <!-- A note, not a toast: it belongs to this control, and the reason dictation
+         stopped is worth reading next to where it stopped. -->
+    <p id="dictation-note" class="mt-1 text-[10px] text-destructive" role="status">
+      {dictationNote}
+    </p>
+  {/if}
 </div>

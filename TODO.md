@@ -415,6 +415,87 @@ one group, and only the answer is always on screen.
 - No per-step filtering inside an open group ("show only failures"). The header
   counts them; reaching one means scrolling the group.
 
+## Decided — dictation in the composer (v1.6)
+
+**Invariant:** dictation is an input method, not a submit. It writes words into
+whatever the reader is composing and stops there. Sending stays Send.
+
+A phone assistant auto-submits after a pause and keeps listening. That is wrong
+here on three counts: a prompt starts an expensive agent run, it interrupts
+whatever the agent was doing, and the reader must be able to see and edit the
+words before they become a turn. Nothing is ever auto-sent, and stopping
+dictation never clears the field.
+
+- **Where it lives.** `packages/web/src/lib/speech.ts` is a framework-free
+  controller over the Web Speech API; `lib/dictation.ts` is the thin browser
+  adapter; `InputBox.svelte` owns the button. It is deliberately _not_ in
+  `@uipi/client`: that package is DOM-free (the same reason `Conn` declares a
+  structural `WebSocketLike`), and node/vitest has no `window.SpeechRecognition`.
+- **The transcript is rebuilt, never appended.** Chrome re-finalises one
+  utterance several times, each result a longer restatement (“no”, “no I'm
+  not”, “no I'm not talking to you”). Appending deltas re-adds every prefix, so
+  the whole utterance is rebuilt from `event.results` on every event and
+  `mergeParts` collapses the overlapping finals one event can still carry.
+- **The controller reports the whole run, not the session.** Chrome ends a
+  recogniser after ~60s of silence and the replacement starts with an empty
+  `results`; the committed text is therefore folded into a prefix and every
+  update carries `{ final, interim }` cumulatively. The composer _replaces_ its
+  dictated segment with that, which is what makes a restart invisible and
+  unduplicated.
+- **Typed text is preserved, and so is where it goes.** The dictated segment is
+  a span of the composer's text (`dictatedAt` + `dictated`), so anything typed
+  before or after survives. Dictation starts at the caret when the field is
+  focused (editing mid-prompt) and appends when it is not — an unfocused
+  textarea reports `selectionStart: 0`, and silently dictating over the front of
+  an existing prompt is nobody's intent.
+- **One recogniser at a time, released deliberately.** Every restart tears the
+  old instance down (a reused one keeps its `results`), and `dispose()` on
+  unmount lets the microphone go — a tab that keeps it open leaves the recording
+  indicator on and blocks other apps.
+- **Two different refusals, two different sentences.** An insecure origin (a LAN
+  `http://` address) gets “dictation needs https:// or localhost”; a browser
+  without the API gets “try Chrome, Edge or Safari”. One combined “unavailable”
+  would send the reader to the wrong fix. Firefox is the common second case
+  (no Web Speech API at all).
+- **The button is a toggle beside Send, not a menu item.** `aria-pressed`
+  reflects listening, the icon pulses while listening, and on an unsupported
+  browser it is `disabled` with the reason as its label — a visible control that
+  explains itself beats a hidden one that makes the feature look missing.
+- **Failures are a note under the field, not a toast.** The reason dictation
+  stopped belongs next to where it stopped, and the words already transcribed
+  stay in the field: losing them is the one unforgivable outcome. A blocked mic,
+  a missing mic, and a speech-service network error each say something
+  actionable; `no-speech` and `aborted` are normal and say nothing.
+
+### Shipped with it
+
+- Web: `lib/speech.ts` (`SpeechController`, `mergeParts`, `detectSpeechEnv`,
+  `speechBlocker`), `lib/dictation.ts` (browser env + factory), the mic button in
+  `InputBox.svelte`
+- Tests: `speech.test.ts` (27 cases: merge rules, capability detection, rebuild
+  not append, cross-restart accumulation, one recogniser per session, release on
+  stop/dispose, the three error classes, transcript kept on stop),
+  `input-box-dictation.svelte.test.ts` (10 cases: writes-not-sends, interim
+  replaced, typed text preserved, caret vs append, unmount releases the mic,
+  failure keeps the words, re-start does not double)
+
+### Known limits (accepted)
+
+- **Chrome and Safari send audio to their vendor's speech service.** Transcribing
+  offline would mean shipping a model and a WASM runtime; the browser API is the
+  only zero-dependency option, and it needs internet.
+- **Language is `en-US`.** Not a setting yet — it would be a per-server config the
+  browser cannot override, and `LANG` on the composer is the honest place for it
+  when someone needs another language.
+- **No waveform or level meter.** The API exposes recognition events, not audio,
+  so any meter would be a separate `getUserMedia` stream and a second microphone
+  permission for decoration.
+- **An interim guess is lost if dictation fails mid-sentence.** Only committed
+  results are kept, which is the browser's own contract.
+- **`@file` and slash autocomplete do not open during dictation.** They are
+  keystroke-driven; a spoken `/compact` is sent as text, exactly as typing it
+  without the autocomplete would be.
+
 ## Audit round (v1.4)
 
 ### Audited and fixed
