@@ -84,3 +84,34 @@ export function modelSubtitle(m: ModelRef): string {
   const prefix = upstreamPrefix(m.modelId);
   return prefix && prefix !== m.provider ? `${m.provider} · ${prefix}` : m.provider;
 }
+
+/**
+ * True when a catalog entry declares no usable limits.
+ *
+ * Discovery makes this state common and previously impossible: `/v1/models`
+ * answers a local upstream with a bare `{id}`, so a model that exists only
+ * because it was discovered arrives with `contextWindow: 0` and `maxTokens: 0`.
+ * pi treats those as "no limit known", which is not the same as "no limit" — a
+ * request that runs past the provider's real cap fails at the provider instead of
+ * being trimmed locally. Flagging it lets the picker say so rather than showing
+ * a model that looks configured and then truncates.
+ */
+export function hasUnknownLimits(m: { contextWindow?: number; maxTokens?: number }): boolean {
+  return !(m.contextWindow && m.contextWindow > 0) && !(m.maxTokens && m.maxTokens > 0);
+}
+
+/**
+ * A compact "32K ctx · 4K out" summary, or `null` when nothing is known.
+ *
+ * Powers of two are what these limits actually are in practice, so they are
+ * rendered as `32K`/`1M` rather than `32768`/`1048576` — the exact number is in
+ * the tooltip for anyone who needs it.
+ */
+export function limitsLabel(m: { contextWindow?: number; maxTokens?: number }): string | null {
+  const short = (n: number): string =>
+    n >= 1_000_000 ? `${Math.round(n / 1_000_000)}M` : `${Math.round(n / 1024)}K`;
+  const parts: string[] = [];
+  if (m.contextWindow && m.contextWindow > 0) parts.push(`${short(m.contextWindow)} ctx`);
+  if (m.maxTokens && m.maxTokens > 0) parts.push(`${short(m.maxTokens)} out`);
+  return parts.length ? parts.join(" · ") : null;
+}

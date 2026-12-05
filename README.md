@@ -171,3 +171,43 @@ Server binds to 127.0.0.1 only (unless you set `UIPI_HOST`).
 ## License
 
 MIT — see [LICENSE](LICENSE). © Hampus Adamsson
+
+## Model discovery (`discovery.json`)
+
+The picker lists what `models.json` declares. It does **not** ask the provider
+what it actually serves: pi resolves a `models.json` provider's catalog from that
+file alone, and its own network refresh is a no-op for a provider with no
+`fetchModels`. So a model newly added upstream stays invisible until someone edits
+`models.json` and redeploys.
+
+An optional `<agentDir>/discovery.json` closes that gap. For each provider it
+names, uipi calls `GET {baseUrl}/v1/models` with the same credential `models.json`
+already uses, and merges the answer into the picker:
+
+```json
+{
+  "providers": {
+    "bifrost": {
+      "apiKey": "$BIFROST_API_KEY",
+      "authHeader": true,
+      "exclude": ["lmstudio/mlx-community/Qwen3.8-27B-MTP-4bit"],
+      "defaults": { "contextWindow": 32768, "maxTokens": 4096 },
+      "models": {
+        "lmstudio/mlx-community/Qwen3.5-9B-MLX-4bit": { "maxTokens": 8192 }
+      }
+    }
+  }
+}
+```
+
+- `baseUrl` defaults to the provider's `models.json` `baseUrl`.
+- `exclude` / `include` filter what the endpoint reports; `exclude` wins.
+- `defaults` and per-id `models` supply the limits `/v1/models` cannot report.
+  A local upstream answers a bare `{id}`, so without these a discovered model
+  shows **limits unknown** in the picker rather than silently truncating.
+- A provider that is down, or an entry that is malformed, degrades to what
+  `models.json` declares. Discovery only ever _adds_ models — it never removes
+  one that the endpoint happens to omit (a local MLX server reports only the
+  checkpoint it has loaded).
+
+`/reload-config` (or a restart) re-reads the file; no rebuild is involved.

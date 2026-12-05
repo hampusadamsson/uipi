@@ -2,7 +2,9 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAgentSessionRuntime, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { readFileSync } from "node:fs";
 import { SessionService } from "./sessions.js";
+import { parseDiscoveryConfig, type ProviderDiscoveryConfig } from "./model-discovery.js";
 import { createServer } from "./transport.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -195,6 +197,33 @@ export function resolveDefaults(
   };
 }
 
+/**
+ * Discovery config for this agent dir, or `[]` when there is none.
+ *
+ * Read once at boot beside `models.json`: it is deployment data, so a malformed
+ * file must degrade (warn, no discovery) rather than stop the UI from starting.
+ * Re-running Settings → Update re-reads the agent dir wholesale, so a restart
+ * picks up an edited `discovery.json` without a rebuild.
+ */
+function loadDiscovery(agentDir: string): ProviderDiscoveryConfig[] {
+  const file = path.join(agentDir, "discovery.json");
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    // absent is the normal case: discovery is opt-in per provider
+    return [];
+  }
+  try {
+    return parseDiscoveryConfig(JSON.parse(text));
+  } catch (e) {
+    console.warn(
+      `model discovery: could not read ${file}: ${e instanceof Error ? e.message : String(e)}`,
+    );
+    return [];
+  }
+}
+
 /** Resolve the defaults, or print the resolver's complaint and exit 2. */
 function startupDefaults(): ResolvedDefaults {
   try {
@@ -226,7 +255,12 @@ function main(): void {
 
   const service = new SessionService(
     createAgentSessionRuntime,
-    { cwd: defaults.cwd, agentDir: defaults.agentDir },
+    {
+      cwd: defaults.cwd,
+      agentDir: defaults.agentDir,
+      // augment `models.json` with each provider's live /v1/models list
+      discovery: loadDiscovery(defaults.agentDir),
+    },
     // the update endpoint's only source of truth for where the config comes
     // from; empty means "ask the checkout" (see agent-update.ts)
     { remote: defaults.configRemote, branch: defaults.configBranch },

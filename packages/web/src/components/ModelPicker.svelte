@@ -5,7 +5,14 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import CheckIcon from "@lucide/svelte/icons/check";
   import type { ModelInfo } from "@uipi/protocol";
-  import { modelLabel, modelRefKey, modelSubtitle, sameModelRef } from "$lib/models";
+  import {
+    hasUnknownLimits,
+    limitsLabel,
+    modelLabel,
+    modelRefKey,
+    modelSubtitle,
+    sameModelRef,
+  } from "$lib/models";
 
   let { sessionId }: { sessionId: string } = $props();
   let open = $state(false);
@@ -72,7 +79,13 @@
           <span class="flex min-w-0 flex-1 flex-col items-start gap-0.5">
             <span class="truncate font-medium">{modelLabel(m)}</span>
             <span class="truncate text-muted-foreground">
-              {modelSubtitle(m)}{m.reasoning ? " · reasoning" : ""}</span
+              {modelSubtitle(m)}{m.reasoning ? " · reasoning" : ""}{#if limitsLabel(m)}
+                · {limitsLabel(m)}{/if}{#if hasUnknownLimits(m)}
+                · <span
+                  class="text-amber-500"
+                  title="This model has no contextWindow/maxTokens in models.json. Add them to avoid provider-side truncation."
+                  >limits unknown</span
+                >{/if}</span
             >
           </span>
           {#if sameModelRef(cur, m)}

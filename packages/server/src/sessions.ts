@@ -10,7 +10,7 @@ import {
 import { stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import type { C2S, ReloadWhat, S2C, SessionSummary, SkillInfo } from "@uipi/protocol";
+import type { C2S, ModelInfo, ReloadWhat, S2C, SessionSummary, SkillInfo } from "@uipi/protocol";
 import {
   createAgentSessionFromServices,
   createAgentSessionServices,
@@ -22,6 +22,13 @@ import {
   type AgentSessionRuntime,
 } from "@earendil-works/pi-coding-agent";
 import type { Model as PiModel } from "@earendil-works/pi-ai";
+import {
+  accepts,
+  fetchProviderModels,
+  toProviderModels,
+  type DiscoveredModel,
+  type ProviderDiscoveryConfig,
+} from "./model-discovery.js";
 import { ConfigConflictError, listConfigs, readConfig, writeConfig } from "./config.js";
 import { describeSource, pullSource, resolveUpdate, type UpdateConfig } from "./agent-update.js";
 import { ScheduleService } from "./schedules.js";
@@ -32,6 +39,15 @@ import type { Send, Subscriber } from "./types.js";
 /** The slice of pi's ModelRuntime this module touches for a catalog refresh. */
 export type CatalogRefresher = {
   refresh: (opts: { allowNetwork?: boolean }) => Promise<unknown>;
+};
+
+/**
+ * The slice of pi's ModelRuntime needed to register a discovery hook on a
+ * provider, plus the read that hook needs to merge against what is curated.
+ */
+export type DiscoveryRuntime = CatalogRefresher & {
+  getModels?: (providerId?: string) => readonly { id: string }[];
+  registerProvider?: (providerId: string, config: unknown) => void;
 };
 
 /**
@@ -97,7 +113,14 @@ export class SessionService {
    * fallback wherever a request leaves the cwd or agent dir out. `undefined`
    * (tests, embedded use) means "fall back to process.cwd() / getAgentDir()".
    */
-  private defaults: { cwd: string; agentDir: string } | undefined;
+  private defaults:
+    | {
+        cwd: string;
+        agentDir: string;
+        /** providers whose live `/v1/models` should augment `models.json` */
+        discovery?: ProviderDiscoveryConfig[];
+      }
+    | undefined;
   /** set by transport: broadcast to all clients; the initiative's own subscribers are skipped via identity */
   broadcast: (msg: S2C, initiator?: unknown) => void = () => {};
   /**
@@ -108,10 +131,19 @@ export class SessionService {
    * choosing (see agent-update.ts).
    */
   private updateConfig: UpdateConfig;
+  /**
+   * The most recent model catalog, cached so `proto.listModels` can answer with
+   * no live session. Empty until a session has materialized once.
+   */
+  private knownModels: ModelInfo[] = [];
 
   constructor(
     createRuntime: CreateRuntimeFn = createAgentSessionRuntime,
-    defaults?: { cwd: string; agentDir: string },
+    defaults?: {
+      cwd: string;
+      agentDir: string;
+      discovery?: ProviderDiscoveryConfig[];
+    },
     updateConfig: UpdateConfig = {},
   ) {
     this.createRuntime = createRuntime;
@@ -300,12 +332,14 @@ export class SessionService {
         break;
       }
       case "proto.listModels": {
+        // The catalog is a property of the agent config, not of one session, but
+        // the only handle on it used to be "the first live session" — so a
+        // freshly loaded tab with no session open got an empty picker and no
+        // explanation. Cache the last answer and serve it, so the list survives
+        // closing the last session.
         const first = [...this.live.values()][0];
-        if (!first) {
-          reply({ type: "proto.models", models: [] });
-          break;
-        }
-        reply({ type: "proto.models", models: listSessionModels(first.session) });
+        if (first) this.knownModels = listSessionModels(first.session);
+        reply({ type: "proto.models", models: this.knownModels });
         break;
       }
       default:
@@ -879,7 +913,12 @@ export class SessionService {
         // see refreshModelCatalog: without this a session runs on a possibly
         // days-old provider catalog, which is how an unroutable model id stayed
         // in the picker.
-        await refreshModelCatalog((services as { modelRuntime?: CatalogRefresher }).modelRuntime);
+        const discoveryRuntime = (services as { modelRuntime?: DiscoveryRuntime }).modelRuntime;
+        // Install the discovery hook BEFORE the refresh, so the refresh has
+        // something to call: pi's refresh is a no-op for a provider with no
+        // `refreshModels`, which is every `models.json` provider.
+        installModelDiscovery(discoveryRuntime, this.defaults?.discovery);
+        await refreshModelCatalog(discoveryRuntime);
         return {
           ...(await createAgentSessionFromServices({
             services,
@@ -1596,7 +1635,7 @@ function sessionModelRef(session: AgentSession) {
   return m?.provider && m?.id ? { provider: m.provider, modelId: m.id } : null;
 }
 
-function listSessionModels(session: AgentSession) {
+function listSessionModels(session: AgentSession): ModelInfo[] {
   // Only models usable per pi config (auth-configured providers + scoped models),
   // mirroring terminal pi's model list — not the full registry.
   const raw = session.modelRuntime.getAvailableSnapshot() as unknown as PiModel<never>[];
@@ -1632,5 +1671,99 @@ function openedSessionCwd(session: AgentSession): string | undefined {
   } catch {
     // routing/display only: an odd session must not break materialize()
     return undefined;
+  }
+}
+
+/**
+ * Give every discovered provider a live catalog, by registering a
+ * `refreshModels` hook pi will call on `runtime.refresh({ allowNetwork: true })`.
+ *
+ * A `models.json` provider has no `fetchModels`, so pi's own refresh walks an
+ * empty list and the catalog stays exactly what was typed into the file. This
+ * installs the missing hook via `registerProvider`, which merges onto the
+ * existing provider registration rather than replacing it — the provider keeps
+ * its `baseUrl`, `apiKey`, `compat` and curated `models`, and gains a way to
+ * learn about new ones.
+ *
+ * The hook returns the UNION of curated and discovered ids (see
+ * `toProviderModels`): publishing the endpoint's list verbatim would delete every
+ * model it happens to omit — a local MLX server reports only the checkpoint it
+ * has loaded — and pi persists a published catalog to `models-store.json`.
+ *
+ * Registration is idempotent and per provider. A provider that is not
+ * configured, or whose discovery is disabled, is skipped without error.
+ */
+export function installModelDiscovery(
+  runtime: DiscoveryRuntime | undefined,
+  discovery: readonly ProviderDiscoveryConfig[] | undefined,
+  log: (message: string) => void = (m) => console.warn(m),
+): void {
+  if (!runtime?.registerProvider || !discovery?.length) return;
+
+  for (const config of discovery) {
+    // The curated list is whatever pi composes for this provider right now,
+    // which for a `models.json` provider is exactly its `models` array. Read it
+    // BEFORE registering: the hook replaces the provider's list with whatever it
+    // returns, so it must carry the curated entries forward itself.
+    //
+    // `getRegisteredProviderConfig` cannot answer this — it exposes extension
+    // registrations only, so a provider declared purely in `models.json` reads
+    // as absent there. The runtime's own model list is the authoritative view,
+    // and an empty one means the id is not configured: registering it would
+    // invent a provider with no credential, so discovery only augments
+    // providers that already exist.
+    const curated = (runtime.getModels?.(config.provider) ?? []) as never[];
+    if (curated.length === 0) {
+      log(`model discovery: provider "${config.provider}" is not configured, skipping`);
+      continue;
+    }
+
+    // What the last successful online discovery saw, kept per provider.
+    //
+    // `registerProvider` fires an unawaited `refresh({ allowNetwork: false })`
+    // right after registering, so an offline pass can land *after* the online
+    // one. If that pass answered with only the curated list it would replace the
+    // union with a strictly smaller catalog — so every pass re-publishes what it
+    // already knows and the catalog only ever grows.
+    let lastDiscovered: DiscoveredModel[] = [];
+
+    try {
+      runtime.registerProvider(config.provider, {
+        // The callback is the whole point: pi calls this with a network-enabled
+        // context once per refresh, and replaces the provider's model list with
+        // whatever it returns.
+        refreshModels: async (context: {
+          signal: AbortSignal;
+          baseUrl?: string;
+          allowNetwork?: boolean;
+        }) => {
+          // Offline, or after a failure: re-publish the union of what is
+          // curated and what the last successful fetch found. Never a bare
+          // curated list — that would shrink the catalog, and this list is both
+          // published to the picker and persisted to models-store.json.
+          const known = () => toProviderModels(config, curated, lastDiscovered);
+          if (!context.allowNetwork) return known();
+          try {
+            const discovered = await fetchProviderModels(config, context.baseUrl, context.signal);
+            if (context.signal.aborted) return known();
+            lastDiscovered = discovered.filter((model) => accepts(config, model.id));
+            return toProviderModels(config, curated, lastDiscovered);
+          } catch (e) {
+            // Back off to what is already known: a provider that is down must
+            // not take its known models out of the picker with it.
+            if (!context.signal.aborted) {
+              log(
+                `model discovery: ${config.provider}: ${e instanceof Error ? e.message : String(e)}`,
+              );
+            }
+            return known();
+          }
+        },
+      });
+    } catch (e) {
+      log(
+        `model discovery: could not register "${config.provider}": ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   }
 }
