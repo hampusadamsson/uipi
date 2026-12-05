@@ -11,6 +11,12 @@ on:
       - "Dockerfile"
       - ".dockerignore"
       - ".github/workflows/docker.yml"
+      # The image bakes the agent config from hampusadamsson/pi, so the *config*
+      # changing must be able to rebuild the image. A push here that only touches
+      # that repo cannot be seen by this filter, so `.pi-config-ref` holds the
+      # resolved pi commit and bumping it is the deliberate "rebuild for config"
+      # signal (see the Image build note in README).
+      - ".pi-config-ref"
   pull_request:
     paths:
       - "packages/**"
@@ -20,6 +26,12 @@ on:
       - "Dockerfile"
       - ".dockerignore"
       - ".github/workflows/docker.yml"
+      # The image bakes the agent config from hampusadamsson/pi, so the *config*
+      # changing must be able to rebuild the image. A push here that only touches
+      # that repo cannot be seen by this filter, so `.pi-config-ref` holds the
+      # resolved pi commit and bumping it is the deliberate "rebuild for config"
+      # signal (see the Image build note in README).
+      - ".pi-config-ref"
   workflow_dispatch:
 
 concurrency:
