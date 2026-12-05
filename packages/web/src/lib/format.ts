@@ -7,7 +7,34 @@ export function fmtCtx(n: number): string {
   return n < 1000 ? `${Math.round(n)} ctx` : `${Math.round(n / 1000)}k ctx`;
 }
 
+import type { TurnStats } from "@uipi/client";
+
 const pad2 = (n: number): string => (n < 10 ? `0${n}` : String(n));
+
+/** A duration as `850ms` / `34.2s`, the same shape the message meta row uses. */
+export function fmtDuration(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+/**
+ * What a collapsed turn did, as short parts for one faint line:
+ * `4 steps · 9 tool calls · 2 thoughts · 34.2s`.
+ *
+ * Zero is omitted rather than printed: a count that never happened is noise,
+ * and the line's job is to say whether opening the group is worth it. Steps and
+ * tool calls are the two that decide that, so they lead.
+ */
+export function fmtTurnStats(stats: TurnStats): string[] {
+  const parts: string[] = [];
+  const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  if (stats.steps > 0) parts.push(plural(stats.steps, "step", "steps"));
+  if (stats.toolCalls > 0) parts.push(plural(stats.toolCalls, "tool call", "tool calls"));
+  if (stats.toolErrors > 0) parts.push(plural(stats.toolErrors, "failed call", "failed calls"));
+  if (stats.thoughts > 0) parts.push(plural(stats.thoughts, "thought", "thoughts"));
+  if (stats.compactions > 0) parts.push(plural(stats.compactions, "compaction", "compactions"));
+  if (stats.durationMs !== undefined) parts.push(fmtDuration(stats.durationMs));
+  return parts;
+}
 
 /**
  * Format a message timestamp (unix ms) as a wall-clock time in the reader's own

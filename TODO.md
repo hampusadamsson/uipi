@@ -340,6 +340,72 @@ and rounds them; it never estimates, back-fills or extrapolates.
 - `fmtCtx` (`packages/web/src/lib/format.ts`) keeps counts below 1k exact, so a
   small context cannot render as `0k ctx`.
 
+## Decided — one prompt is one turn (grouped work)
+
+**Invariant:** a transcript row is not the unit a reader thinks in. "I asked X,
+this is what it said" is. So the work between a prompt and its answer folds into
+one group, and only the answer is always on screen.
+
+- **Positional, not heuristic.** A `user` message opens a turn and everything up
+  to the next `user` message belongs to it — that is exactly pi's unit of work,
+  since a prompt starts a run and a run cannot outlive its own settle. No model
+  reasoning decides what belongs together.
+- **The reply is defined, not guessed.** It is the last assistant entry in the
+  turn that carries prose or a failure. A turn whose last step is a bare tool call
+  has no reply yet, so nothing is shown as one and the group stays open — the run
+  is being watched, not summarised.
+- **The group is a projection.** `groupTurns(entries)` in `@uipi/client` folds
+  the flat `deriveTranscript` output; it never mutates or re-orders it. A TUI
+  gets the same grouping by calling the same function, and a frontend that wants
+  no grouping simply renders the flat list.
+- **Counts, never estimates.** `TurnStats` reports steps, tool calls, failed
+  calls, thoughts, compactions, and the summed `durationMs`/`outputTokens` of the
+  folded steps that reported them. The reply's own numbers are excluded: it
+  renders its own meta row, and counting it twice would make the header and the
+  row disagree about how long the turn took.
+- **Open while running, closed when answered.** Auto-open is derived from the
+  absence of a reply, so a group the reader never touched follows the run. A
+  manual toggle latches (`manual: boolean | null`), so a group opened to look back
+  at the work never snaps shut on the next render, and one closed by hand is not
+  re-opened by the answer arriving.
+- **No header when nothing was folded.** A prompt answered directly renders the
+  prompt and the reply and nothing else — a plain question gains no control it has
+  no use for.
+- **One collapse boundary.** Steps inside the group render `expanded`, so a long
+  intermediate message does not carry a second "show full message" toggle inside
+  a group that is itself collapsible. A step's own reasoning row and tool cards
+  keep their own behaviour, because those are the group's contents.
+- **Rows after the reply stay visible** (`trailing`): a compaction or role
+  switch that landed after the answer says something the reader did not ask for
+  and should not have to click for.
+
+### Shipped with it
+
+- Client: `groupTurns`, `TranscriptTurn` / `TranscriptTurnBody` / `TranscriptLead`,
+  `TurnStats`; exported from the package index
+- Web: `TurnGroup.svelte` (header + `Collapsible`), `Chat.svelte` renders turns,
+  `fmtTurnStats` / `fmtDuration` in `lib/format.ts`
+- Tests: `turns.test.ts` (12 cases: split rules, reply detection, counting,
+  trailing rows, lead rows, and a live-run composition through
+  `deriveTranscript`), `turn-group.svelte.test.ts` (auto-open/close, latch,
+  summary text, no header when nothing folded, post-reply rows),
+  `chat-last-message.svelte.test.ts` (grouped prompt through the real `ui`
+  singleton: header counts, closed group, final reply uncollapsed),
+  `format.test.ts` (`fmtTurnStats` ordering, zero omission, singularisation)
+
+### Known limits (accepted)
+
+- A turn is linear: a run that pi splits across several assistant steps is one
+  group, but a `followUp` delivered mid-run starts no new turn (no user message is
+  appended for it), so its work joins the turn it interrupted. That matches pi's
+  own model — one prompt, one run — and a separate group would invent a boundary
+  pi did not make.
+- The header counts steps by assistant message, not by model iteration: pi emits
+  one assistant message per iteration, so the two agree today, but a future pi
+  that groups content differently would show a larger step count.
+- No per-step filtering inside an open group ("show only failures"). The header
+  counts them; reaching one means scrolling the group.
+
 ## Audit round (v1.4)
 
 ### Audited and fixed

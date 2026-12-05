@@ -1,7 +1,7 @@
 // Context-token formatting shared by the message meta row, the header and the
 // session list: small counts stay exact so they cannot render as "0k ctx".
 import { describe, it, expect } from "vitest";
-import { fmtCtx, fmtTime } from "../src/lib/format.js";
+import { fmtCtx, fmtDuration, fmtTime, fmtTurnStats } from "../src/lib/format.js";
 
 describe("fmtCtx", () => {
   it("keeps sub-thousand counts exact", () => {
@@ -32,5 +32,38 @@ describe("fmtTime", () => {
 
   it("returns nothing for an unparseable time", () => {
     expect(fmtTime(Number.NaN)).toBe("");
+  });
+});
+
+describe("fmtDuration", () => {
+  it("keeps sub-second durations in ms", () => {
+    expect(fmtDuration(850)).toBe("850ms");
+  });
+
+  it("shows longer durations in seconds to one decimal", () => {
+    expect(fmtDuration(34_200)).toBe("34.2s");
+  });
+});
+
+describe("fmtTurnStats", () => {
+  const base = { steps: 0, toolCalls: 0, toolErrors: 0, thoughts: 0, compactions: 0 };
+
+  it("leads with the two counts that decide whether opening is worth it", () => {
+    expect(
+      fmtTurnStats({ ...base, steps: 3, toolCalls: 7, thoughts: 2, durationMs: 12_300 }),
+    ).toEqual(["3 steps", "7 tool calls", "2 thoughts", "12.3s"]);
+  });
+
+  it("omits what never happened instead of printing zeros", () => {
+    expect(fmtTurnStats({ ...base, steps: 1 })).toEqual(["1 step"]);
+    expect(fmtTurnStats(base)).toEqual([]);
+  });
+
+  it("singularises a count of one", () => {
+    expect(fmtTurnStats({ ...base, steps: 1, toolCalls: 1, toolErrors: 1 })).toEqual([
+      "1 step",
+      "1 tool call",
+      "1 failed call",
+    ]);
   });
 });

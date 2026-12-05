@@ -57,6 +57,56 @@ export interface ToolCallView {
 }
 
 /**
+ * Counts describing the work folded into a turn's collapsed group. Only the
+ * steps are measured — the final reply is never hidden, so it is not counted.
+ * Every number counts something pi recorded; nothing is estimated.
+ */
+export interface TurnStats {
+  /** assistant steps folded away (the ones that carried anything), not the reply */
+  steps: number;
+  toolCalls: number;
+  toolErrors: number;
+  /** steps that carried reasoning */
+  thoughts: number;
+  compactions: number;
+  /** summed over the steps that reported one; absent when none did */
+  durationMs?: number;
+  outputTokens?: number;
+}
+
+/**
+ * One prompt and the work it caused, or the session's startup rows.
+ *
+ * A turn is the unit a reader thinks in: "I asked X, it did all this, and here
+ * is what it said". Grouping is a projection, so the flat entry list stays the
+ * single source of truth — {@link groupTurns} never mutates or reorders what
+ * {@link deriveTranscript} produced.
+ */
+export type TranscriptTurn = TranscriptLead | TranscriptTurnBody;
+
+/** Rows that precede the first prompt: startup state, not a turn. */
+export interface TranscriptLead {
+  kind: "lead";
+  id: string;
+  entries: TranscriptEntry[];
+}
+
+/** One prompt: what was asked, the work folded away, and the answer. */
+export interface TranscriptTurnBody {
+  kind: "turn";
+  id: string;
+  /** the user message that opened the turn */
+  prompt?: TranscriptEntry;
+  /** everything before the reply: thinking, tool calls, intermediate prose */
+  steps: TranscriptEntry[];
+  /** the last assistant entry that said anything (prose or a failure) */
+  reply?: TranscriptEntry;
+  /** rows that landed after the reply; kept visible, in order */
+  trailing: TranscriptEntry[];
+  stats: TurnStats;
+}
+
+/**
  * A pi custom session entry (`{ type: "custom", customType, data }`) as it
  * reaches the client: from a snapshot or from an `entry_appended` event.
  */
@@ -571,4 +621,99 @@ function coalesce(entries: TranscriptEntry[]): TranscriptEntry[] {
       e.toolCalls.length > 0 ||
       e.error !== undefined,
   );
+}
+
+/**
+ * Fold a flat transcript into turns: one prompt → its steps → its reply.
+ *
+ * The rules are positional, not heuristic:
+ *
+ *  - A `user` message opens a turn. Everything up to the next `user` message
+ *    belongs to it — that is exactly pi's unit of work, since a prompt is what
+ *    starts a run and the run cannot outlive its own settle.
+ *  - The **reply** is the last assistant entry that carries prose or a failure.
+ *    A turn whose last assistant step is a bare tool call has no reply yet, so
+ *    nothing is shown as one and the group stays expanded (the reader is
+ *    watching it happen).
+ *  - Everything before the reply is a **step**, folded into the group — the
+ *    assistant's intermediate prose, its reasoning, its tool calls, and any
+ *    system row (a role switch, a compaction) that landed mid-run. Order is
+ *    preserved, so a compaction is counted in the group header instead of being
+ *    moved somewhere it did not happen.
+ *  - Rows after the reply stay in {@link TranscriptTurn.trailing}, visible: they
+ *    happened after the answer and the reader should not have to click for
+ *    them.
+ *  - Entries before the first prompt are `lead` rows, never a turn.
+ */
+export function groupTurns(entries: TranscriptEntry[]): TranscriptTurn[] {
+  const turns: TranscriptTurnBody[] = [];
+  let current: TranscriptTurnBody | null = null;
+  const lead: TranscriptEntry[] = [];
+
+  for (const e of entries) {
+    if (e.role === "user") {
+      current = {
+        kind: "turn",
+        id: `turn-${e.id}`,
+        prompt: e,
+        steps: [],
+        trailing: [],
+        stats: { steps: 0, toolCalls: 0, toolErrors: 0, thoughts: 0, compactions: 0 },
+      };
+      turns.push(current);
+      continue;
+    }
+    if (!current) lead.push(e);
+    else current.steps.push(e);
+  }
+
+  const out: TranscriptTurn[] = [];
+  if (lead.length > 0) out.push({ kind: "lead", id: "lead", entries: lead });
+  for (const turn of turns) out.push(finishTurn(turn));
+  return out;
+}
+
+/** Split a turn's rows at the reply into folded steps and shown trailing rows. */
+function finishTurn(turn: TranscriptTurnBody): TranscriptTurnBody {
+  // Only an assistant row that actually says something can be the reply: a bare
+  // tool call is work in progress, and a system row is not an answer.
+  let replyIndex = -1;
+  for (let i = turn.steps.length - 1; i >= 0; i--) {
+    const e = turn.steps[i];
+    if (e.role !== "assistant") continue;
+    if (e.text.trim() !== "" || e.error !== undefined) {
+      replyIndex = i;
+      break;
+    }
+  }
+  const steps = replyIndex >= 0 ? turn.steps.slice(0, replyIndex) : turn.steps;
+  const reply = replyIndex >= 0 ? turn.steps[replyIndex] : undefined;
+  const trailing = replyIndex >= 0 ? turn.steps.slice(replyIndex + 1) : [];
+
+  const stats: TurnStats = {
+    steps: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    thoughts: 0,
+    compactions: 0,
+  };
+  let durationMs: number | undefined;
+  let outputTokens: number | undefined;
+  for (const s of steps) {
+    if (s.kind === "compaction") {
+      stats.compactions += 1;
+      continue;
+    }
+    if (s.kind !== "message") continue;
+    stats.steps += 1;
+    stats.toolCalls += s.toolCalls.length;
+    stats.toolErrors += s.toolCalls.filter((tc) => tc.isError).length;
+    if (s.thinking.trim() !== "") stats.thoughts += 1;
+    if (s.meta?.durationMs !== undefined) durationMs = (durationMs ?? 0) + s.meta.durationMs;
+    if (s.meta?.outputTokens !== undefined)
+      outputTokens = (outputTokens ?? 0) + s.meta.outputTokens;
+  }
+  if (durationMs !== undefined) stats.durationMs = durationMs;
+  if (outputTokens !== undefined) stats.outputTokens = outputTokens;
+  return { ...turn, steps, reply, trailing, stats };
 }

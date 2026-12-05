@@ -26,7 +26,16 @@ export {
   type RunState,
 } from "./client.js";
 
-export { deriveTranscript, type TranscriptEntry, type ToolCallView } from "./transcript.js";
+export {
+  deriveTranscript,
+  groupTurns,
+  type TranscriptEntry,
+  type TranscriptLead,
+  type TranscriptTurn,
+  type TranscriptTurnBody,
+  type TurnStats,
+  type ToolCallView,
+} from "./transcript.js";
 
 export { describeCron } from "./cron.js";
 

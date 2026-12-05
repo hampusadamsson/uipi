@@ -93,3 +93,43 @@ describe("final transcript message", () => {
     expect(bodies().at(-1)!.closest("[hidden]")).toBeNull();
   });
 });
+
+describe("grouped prompt", () => {
+  /** an assistant step that called a tool and said nothing */
+  const toolStep = (id: string, callId: string): unknown => ({
+    role: "assistant",
+    id,
+    stopReason: "toolUse",
+    usage: { output: 5 },
+    durationMs: 1200,
+    content: [{ type: "toolCall", id: callId, name: "bash", arguments: { cmd: "make" } }],
+  });
+
+  it("folds the tool work behind one header and shows the answer", () => {
+    render([
+      message("user", "fix the build", "u1"),
+      toolStep("a1", "t1"),
+      { role: "toolResult", toolCallId: "t1", content: "make: ok", id: "r1" },
+      message("assistant", "it builds now", "a2"),
+    ]);
+
+    const trigger = host.querySelector<HTMLElement>("[data-testid=turn-steps-trigger]");
+    expect(trigger).not.toBeNull();
+    expect(host.querySelector("[data-testid=turn-steps-summary]")!.textContent!.trim()).toBe(
+      "1 step · 1 tool call · 1.2s",
+    );
+    // the answer is on screen; the folded step's tool card is not rendered until
+    // the group is opened
+    expect(host.textContent).toContain("it builds now");
+    expect(host.querySelector("[data-slot=collapsible]")!.getAttribute("data-state")).toBe(
+      "closed",
+    );
+  });
+
+  it("gives a plain answer no group header to open", () => {
+    render([message("user", "hi", "u1"), message("assistant", "hello", "a1")]);
+
+    expect(host.querySelector("[data-testid=turn-steps-trigger]")).toBeNull();
+    expect(host.textContent).toContain("hello");
+  });
+});
