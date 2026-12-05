@@ -71,7 +71,7 @@
     role="log"
     aria-live="polite"
   >
-    {#each turns as t, i (t.id)}
+    {#each turns as t, i (`${sessionId}:${t.id}`)}
       {#if t.kind === "lead"}
         {#each t.entries as e (e.id)}
           <Message entry={e} />

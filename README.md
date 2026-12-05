@@ -159,9 +159,10 @@ Server binds to 127.0.0.1 only (unless you set `UIPI_HOST`).
   sessions live while browser is closed
 - Streaming chat with tool-call cards (collapsed, streamed bash output, diffs)
 - **Turns**: each prompt's work (thinking, intermediate prose, tool calls) folds
-  into one collapsible group under the prompt, with a header counting steps,
-  tool calls, failed calls, thoughts and duration. The group opens while the run
-  is live and closes itself when the answer lands; the reply is never folded.
+  into one collapsed group under the prompt, with a header counting steps,
+  tool calls, failed calls, thoughts and duration. The group is closed by
+  default — while the run is live the header counts up and pulses — and the
+  reply is never folded.
 - Model & thinking-level picker, `/compact` + header button
 - Slash-command autocomplete, `@file` passthrough, Enter send / Shift+Enter newline
 - steer/followUp queued chips with cancel, Stop (abort)

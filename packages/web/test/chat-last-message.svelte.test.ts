@@ -12,19 +12,21 @@ import { ui } from "../src/lib/state.svelte.js";
 import type { AttachedSession } from "@uipi/client";
 
 const SID = "s1";
+const OTHER = "s2";
 /** ~1400 characters: comfortably past the 800-char long-message threshold. */
 const LONG = "lorem ipsum dolor sit amet ".repeat(50);
 
 let host: HTMLElement;
 let component: ReturnType<typeof mount> | null = null;
+let props: { sessionId: string } | null = null;
 
 function message(role: string, text: string, id: string): unknown {
   return { role, content: text, id };
 }
 
-function attach(messages: unknown[]): void {
-  ui.attached.set(SID, {
-    sessionId: SID,
+function attachSession(id: string, messages: unknown[]): void {
+  ui.attached.set(id, {
+    sessionId: id,
     cwd: "/proj",
     model: null,
     thinkingLevel: "off",
@@ -42,10 +44,13 @@ function attach(messages: unknown[]): void {
 }
 
 function render(messages: unknown[]): void {
-  attach(messages);
+  attachSession(SID, messages);
   host = document.createElement("div");
   document.body.appendChild(host);
-  component = mount(Chat, { target: host, props: { sessionId: SID } });
+  // a $state proxy, so a test can switch the session on the mounted component
+  const state = $state({ sessionId: SID });
+  props = state;
+  component = mount(Chat, { target: host, props: state });
   flushSync();
 }
 
@@ -63,8 +68,10 @@ function bodies(): HTMLElement[] {
 afterEach(() => {
   if (component) unmount(component);
   component = null;
+  props = null;
   host?.remove();
   ui.attached.delete(SID);
+  ui.attached.delete(OTHER);
 });
 
 describe("final transcript message", () => {
@@ -131,5 +138,47 @@ describe("grouped prompt", () => {
 
     expect(host.querySelector("[data-testid=turn-steps-trigger]")).toBeNull();
     expect(host.textContent).toContain("hello");
+  });
+
+  it("is collapsed while the turn is still running", () => {
+    // Posting a prompt must not unfold the work: the header counts and pulses,
+    // which is the live view, and opening it stays the reader's choice.
+    render([message("user", "fix the build", "u1"), toolStep("a1", "t1")]);
+
+    expect(host.querySelector("[data-testid=turn-steps-summary]")!.textContent!.trim()).toBe(
+      "1 step · 1 tool call · 1.2s",
+    );
+    expect(host.querySelector("[data-slot=collapsible]")!.getAttribute("data-state")).toBe(
+      "closed",
+    );
+  });
+
+  it("starts collapsed again after switching sessions", () => {
+    // Same prompt id in both sessions on purpose: that is the case where Svelte
+    // reuses the mounted group and carries its open state across, which is what
+    // landed a switch on someone else's expanded turn.
+    render([
+      message("user", "fix the build", "u1"),
+      toolStep("a1", "t1"),
+      message("assistant", "it builds now", "a2"),
+    ]);
+    // the reader opens the group, then changes session
+    host.querySelector<HTMLButtonElement>("[data-testid=turn-steps-trigger]")!.click();
+    flushSync();
+    expect(host.querySelector("[data-slot=collapsible]")!.getAttribute("data-state")).toBe("open");
+
+    attachSession(OTHER, [
+      message("user", "unrelated", "u1"),
+      toolStep("a1", "t2"),
+      message("assistant", "done there", "a2"),
+    ]);
+    props!.sessionId = OTHER;
+    flushSync();
+
+    const groups = [...host.querySelectorAll("[data-slot=collapsible]")];
+    expect(groups).toHaveLength(1);
+    expect(groups[0].getAttribute("data-state")).toBe("closed");
+    expect(host.textContent).toContain("done there");
+    expect(host.textContent).not.toContain("it builds now");
   });
 });

@@ -363,11 +363,18 @@ one group, and only the answer is always on screen.
   folded steps that reported them. The reply's own numbers are excluded: it
   renders its own meta row, and counting it twice would make the header and the
   row disagree about how long the turn took.
-- **Open while running, closed when answered.** Auto-open is derived from the
-  absence of a reply, so a group the reader never touched follows the run. A
-  manual toggle latches (`manual: boolean | null`), so a group opened to look back
-  at the work never snaps shut on the next render, and one closed by hand is not
-  re-opened by the answer arriving.
+- **Collapsed is the standard.** The group starts closed — running or settled.
+  There is no auto-open: the header is the live view of the work (its counts
+  tick up and it pulses while the turn has no reply), so the body does not have
+  to be open to be watchable. One rule, one starting state, no exceptions to
+  remember.
+- **Open state is per group, and per session.** The transcript keys each turn on
+  `${sessionId}:${turn.id}` (`Chat.svelte`), so a switch builds fresh groups and
+  every one of them starts collapsed. Keying on the prompt id alone let Svelte
+  reuse a mounted group across sessions and carry its open state into a
+  different conversation. Within one session a group's own toggle latches: what
+  the reader opened stays open as the turn settles, and nothing re-opens what
+  they closed.
 - **No header when nothing was folded.** A prompt answered directly renders the
   prompt and the reply and nothing else — a plain question gains no control it has
   no use for.
@@ -387,11 +394,13 @@ one group, and only the answer is always on screen.
   `fmtTurnStats` / `fmtDuration` in `lib/format.ts`
 - Tests: `turns.test.ts` (12 cases: split rules, reply detection, counting,
   trailing rows, lead rows, and a live-run composition through
-  `deriveTranscript`), `turn-group.svelte.test.ts` (auto-open/close, latch,
-  summary text, no header when nothing folded, post-reply rows),
-  `chat-last-message.svelte.test.ts` (grouped prompt through the real `ui`
-  singleton: header counts, closed group, final reply uncollapsed),
-  `format.test.ts` (`fmtTurnStats` ordering, zero omission, singularisation)
+  `deriveTranscript`), `turn-group.svelte.test.ts` (collapsed by default, the
+  latch inside a session, summary text, no header when nothing folded,
+  post-reply rows), `chat-last-message.svelte.test.ts` (grouped prompt through
+  the real `ui` singleton: header counts, collapsed while running, and a session
+  switch landing collapsed — mutation-checked against the key, which fails
+  without `sessionId`), `format.test.ts` (`fmtTurnStats` ordering, zero
+  omission, singularisation)
 
 ### Known limits (accepted)
 

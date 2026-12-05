@@ -21,16 +21,13 @@
   // Nothing to fold: the prompt went straight to an answer. No header at all,
   // so a plain question does not gain a control it has no use for.
   const foldable = $derived(turn.steps.length > 0);
-  // A turn still being worked on has no reply yet: open the group so the run is
-  // watchable. Once the reply lands the group closes on its own — the answer is
-  // what the reader came for, and the counts say whether looking back is worth
-  // a click.
-  const autoOpen = $derived(turn.reply === undefined);
-  // `null` means "nobody has touched this": the automatic behaviour wins. A
-  // manual toggle latches, so a group the reader opened never snaps shut when
-  // the reply arrives.
-  let manual = $state<boolean | null>(null);
-  const open = $derived(manual ?? autoOpen);
+  // Always closed, running or not. The header is the live view of the work —
+  // its counts tick up and the pulse shows the run is moving — so the group does
+  // not have to be open to be watchable. Opening is the reader's choice, and it
+  // is per-group state: the transcript keys each turn on `${sessionId}:${id}`
+  // (`Chat.svelte`), so switching sessions builds fresh groups and every one of
+  // them starts collapsed.
+  let open = $state(false);
 
   const running = $derived(turn.reply === undefined);
   const parts = $derived(fmtTurnStats(turn.stats));
@@ -55,7 +52,7 @@
   {/if}
 
   {#if foldable}
-    <Collapsible.Root {open} onOpenChange={(v) => (manual = v)} class="my-1.5">
+    <Collapsible.Root bind:open class="my-1.5">
       <Collapsible.Trigger
         class="w-full flex items-center gap-1.5 min-h-7 text-[10px] text-muted-foreground hover:text-foreground"
         data-testid="turn-steps-trigger"

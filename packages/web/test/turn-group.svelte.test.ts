@@ -142,7 +142,7 @@ describe("turn group", () => {
     expect(r.trigger()!.textContent).toContain("hide");
   });
 
-  it("stays open while the turn is still running", () => {
+  it("stays closed while the turn is still running", () => {
     const r = render(
       turn({
         steps: [e({ id: "s1", toolCalls: [] })],
@@ -151,19 +151,19 @@ describe("turn group", () => {
       }),
     );
 
-    expect(r.stepsVisible()).toBe(true);
+    expect(r.stepsVisible()).toBe(false);
     expect(r.summary()).toBe("1 step");
-    expect(r.trigger()!.textContent).toContain("hide");
+    expect(r.trigger()!.textContent).toContain("show");
   });
 
-  it("closes itself when the reply arrives, and says 'working' until it can", () => {
+  it("stays closed when the reply arrives, unless the reader opened it", () => {
     const running = turn({
       steps: [e({ id: "s1", toolCalls: [] })],
       reply: undefined,
       stats: stats({ steps: 1 }),
     });
     const r = render(running);
-    expect(r.stepsVisible()).toBe(true);
+    expect(r.stepsVisible()).toBe(false);
 
     r.update({ ...running, reply: e({ text: "here you go", id: "a2" }) });
 
@@ -171,9 +171,9 @@ describe("turn group", () => {
     expect(host.textContent).toContain("here you go");
   });
 
-  it("keeps a group the reader closed closed when the reply lands", () => {
-    // Running, so auto-open; the reader closes it by hand and the automatic
-    // behaviour must not reopen it when the answer arrives.
+  it("keeps a group the reader opened open as the turn settles", () => {
+    // The group is a view of work in progress; a reader who opened it to watch
+    // must not have it snap shut under them when the answer lands.
     const running = turn({
       steps: [e({ id: "s1", toolCalls: [] })],
       reply: undefined,
@@ -182,29 +182,24 @@ describe("turn group", () => {
     const r = render(running);
     r.trigger()!.click();
     flushSync();
-    expect(r.stepsVisible()).toBe(false);
+    expect(r.stepsVisible()).toBe(true);
 
     r.update({ ...running, reply: e({ text: "here you go", id: "a2" }) });
 
-    expect(r.stepsVisible()).toBe(false);
+    expect(r.stepsVisible()).toBe(true);
   });
 
-  it("keeps a group the reader opened open once the reply lands", () => {
-    // Settled, so auto-closed; a reader who opened it to look back at the work
-    // must not have it snap shut when the next render arrives.
+  it("keeps a group the reader closed closed when a later render arrives", () => {
     const settled = turn({
       steps: [e({ id: "s1", toolCalls: [] })],
       stats: stats({ steps: 1 }),
     });
     const r = render(settled);
     expect(r.stepsVisible()).toBe(false);
-    r.trigger()!.click();
-    flushSync();
-    expect(r.stepsVisible()).toBe(true);
 
     r.update({ ...settled, reply: e({ text: "a second answer", id: "a3" }) });
 
-    expect(r.stepsVisible()).toBe(true);
+    expect(r.stepsVisible()).toBe(false);
   });
 
   it("renders the reply expanded when it is the newest turn", () => {
