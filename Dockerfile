@@ -152,6 +152,7 @@ RUN mkdir -p /workspace && chown uipi:uipi /workspace
 COPY --chown=uipi:uipi --from=pi-config \
   /pi-config/settings.json \
   /pi-config/models.json \
+  /pi-config/discovery.json \
   /pi-config/APPEND_SYSTEM.md \
   /pi-config/roles.json \
   /pi-config/subagents.json \
