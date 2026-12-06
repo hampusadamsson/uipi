@@ -176,28 +176,32 @@ describe("composer send", () => {
 describe("composer slash commands", () => {
   it("/new creates a session in the attached cwd and is never sent as a prompt", () => {
     const send = vi.spyOn(ui, "sendPrompt").mockImplementation(() => {});
-    const created = vi.spyOn(ui, "newSession").mockResolvedValue(undefined);
+    const draft = vi.spyOn(ui, "goToDraft").mockImplementation(() => {});
     render();
 
     type("/new");
     key("Enter");
 
-    expect(created).toHaveBeenCalledWith(CWD);
+    // no session is created by the keystroke: `/new` lands on the draft, pointed
+    // at this session's cwd, and the session appears on the first prompt
+    expect(draft).toHaveBeenCalledWith(CWD);
     expect(send).not.toHaveBeenCalled();
     expect(textarea().value).toBe("");
   });
 
-  it("/new with no cwd on the attached session does nothing at all", () => {
+  it("/new with no cwd on the attached session still lands on the draft", () => {
     ui.attached.clear();
     attachSession({ cwd: "" });
     const send = vi.spyOn(ui, "sendPrompt").mockImplementation(() => {});
-    const created = vi.spyOn(ui, "newSession").mockResolvedValue(undefined);
+    const draft = vi.spyOn(ui, "goToDraft").mockImplementation(() => {});
     render();
 
     type("/new");
     key("Enter");
 
-    expect(created).not.toHaveBeenCalled();
+    // the landing falls back to the server's default cwd, so this is not a
+    // dead command — it is "a new session, wherever you were"
+    expect(draft).toHaveBeenCalledWith("");
     expect(send).not.toHaveBeenCalled();
   });
 

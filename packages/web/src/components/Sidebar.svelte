@@ -87,10 +87,11 @@
   }
 
   function newSession(): void {
-    // the drawer must get out of the way: the dialog opens over it, and the
-    // last thing a phone needs is two stacked close buttons
+    // the drawer must get out of the way first: the landing takes the screen
     onClose?.();
-    ui.wantNew = true;
+    // New is the landing itself, not a form: nothing is created until the first
+    // prompt is sent, and the cwd/config dir are the server's defaults
+    ui.goToDraft();
   }
 
   function fmtDate(mtime: number): string {

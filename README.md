@@ -141,8 +141,9 @@ Every setting is also available as a CLI flag. Precedence is
 | `--help`, `-h`       | —                | print usage         |
 
 Both `--flag value` and `--flag=value` are accepted; an unknown `--flag` exits `2`
-and `--help` prints usage for all of the above. The new-session modal prefills its
-cwd and agent dir from whichever value wins:
+and `--help` prints usage for all of the above. Those defaults are the cwd and
+agent dir a new session starts in — the landing sends its first prompt there, so
+there is no form to prefill:
 
 ```sh
 pnpm start -- --cwd ~/code/app --port 9000
@@ -155,6 +156,11 @@ Server binds to 127.0.0.1 only (unless you set `UIPI_HOST`).
 
 ## v1 feature map
 
+- **The landing is a draft.** uipi opens with nothing attached: a loader until
+  the socket is up, then a composer. A session is recorded only once you send
+  something — the first prompt creates it, in the server's default cwd — so
+  visiting the page leaves no row behind. New (and `/new` inside a session)
+  goes back to that draft, which then remembers the session's own cwd.
 - Multi-session: sidebar list (pi session dirs per cwd), attach/re-attach,
   sessions live while browser is closed
 - Streaming chat with tool-call cards (collapsed, streamed bash output, diffs)

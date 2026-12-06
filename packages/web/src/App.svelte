@@ -10,14 +10,15 @@
   import SkillsPage from "./components/SkillsPage.svelte";
   import SchedulesPage from "./components/SchedulesPage.svelte";
   import SettingsPage from "./components/SettingsPage.svelte";
-  import NewSessionModal from "./components/NewSessionModal.svelte";
   import UiEventModal from "./components/UiEventModal.svelte";
   import ModelPicker from "./components/ModelPicker.svelte";
   import ThinkingPicker from "./components/ThinkingPicker.svelte";
   import RolePicker from "./components/RolePicker.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import { Badge } from "$lib/components/ui/badge/index.js";
+  import InputBox from "./components/InputBox.svelte";
   import { Toaster } from "$lib/components/ui/sonner/index.js";
+  import { Spinner } from "$lib/components/ui/spinner/index.js";
   import { Sheet } from "$lib/components/ui/sheet/index.js";
   import * as Tabs from "$lib/components/ui/tabs/index.js";
   import MenuIcon from "@lucide/svelte/icons/menu";
@@ -172,7 +173,10 @@
   const mobileTitle = $derived(
     attach ? (sessionName ?? attach.cwd.split("/").pop() ?? attach.cwd) : (sessionName ?? "uipi"),
   );
-  const mobileSubtitle = $derived(attach ? attach.cwd : "no session attached");
+  /** no session on screen reads as "a new one starts on send", not as an error */
+  const mobileSubtitle = $derived(attach ? attach.cwd : "new session — send to start");
+  /** where the landing's first prompt will run: `/new`'s cwd, else the default */
+  const draftCwd = $derived(ui.draftCwd ?? ui.defaults?.cwd ?? null);
 </script>
 
 {#snippet pageContent()}
@@ -189,21 +193,35 @@
   {#if attach}
     <Chat sessionId={attach.sessionId} />
   {:else}
-    <div class="flex-1 grid place-items-center text-muted-foreground p-4">
-      <div class="text-center">
-        <div class="text-lg font-semibold mb-2">uipi</div>
-        <div class="text-sm mb-4">no session attached</div>
-        <div class="flex flex-col items-stretch gap-2">
-          <Button onclick={() => (ui.wantNew = true)}>
-            <PlusIcon class="size-4" />
-            New session
-          </Button>
-          <Button variant="outline" onclick={() => (drawerOpen = true)}>
-            <MessageSquareIcon class="size-4" />
-            Browse sessions
-          </Button>
-        </div>
+    <!-- The landing. No session exists until the reader interacts, so this is
+         a draft: the composer below only becomes one when its first prompt is
+         sent (see `ui.startDraft`). Until the socket is up there is nothing to
+         send to, so it waits with a loader instead of a dead field. -->
+    <div class="flex flex-1 min-h-0 flex-col">
+      <div class="flex flex-1 min-h-0 flex-col items-center justify-center gap-1 px-4 text-center">
+        {#if ui.connected}
+          <div class="text-lg font-semibold">uipi</div>
+          <p class="max-w-sm text-xs text-muted-foreground">
+            A session starts with your first message. Nothing is recorded until you send one.
+          </p>
+          {#if draftCwd}
+            <!-- The cwd is not a field: it is what will happen, said plainly, so
+                 a `/new` from a project does not silently land somewhere else. -->
+            <p
+              class="max-w-full truncate font-mono text-[10px] text-muted-foreground/70"
+              title={draftCwd}
+            >
+              {draftCwd}
+            </p>
+          {/if}
+        {:else}
+          <div class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+            <Spinner class="size-4" />
+            <span>connecting…</span>
+          </div>
+        {/if}
       </div>
+      <InputBox sessionId={null} />
     </div>
   {/if}
 {/snippet}
@@ -392,7 +410,9 @@
           class="w-full min-h-11"
           onclick={() => {
             closeNav(false);
-            ui.wantNew = true;
+            // "New session" is the landing, where the first prompt is what
+            // creates one — no form, and no session recorded by the click
+            ui.goToDraft();
           }}
         >
           <PlusIcon class="size-4" />
@@ -403,6 +423,5 @@
   </Sheet>
 {/if}
 
-<NewSessionModal />
 <UiEventModal />
 <Toaster position="top-center" richColors />

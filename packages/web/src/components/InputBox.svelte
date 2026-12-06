@@ -4,13 +4,21 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import { Textarea } from "$lib/components/ui/textarea/index.js";
   import { Badge } from "$lib/components/ui/badge/index.js";
+  import { Spinner } from "$lib/components/ui/spinner/index.js";
   import XIcon from "@lucide/svelte/icons/x";
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import SquareIcon from "@lucide/svelte/icons/square";
   import MicIcon from "@lucide/svelte/icons/mic";
   import MicOffIcon from "@lucide/svelte/icons/mic-off";
 
-  let { sessionId }: { sessionId: string } = $props();
+  /**
+   * The session this composer prompts, or `null` for the landing's draft.
+   *
+   * A draft has no session yet: its first prompt is what creates one (see
+   * {@link startSession}), so nothing is recorded until something is sent.
+   */
+  let { sessionId }: { sessionId: string | null } = $props();
+  const draft = $derived(sessionId === null);
 
   let text = $state("");
   /**
@@ -50,7 +58,7 @@
   });
 
   const attach = $derived(
-    ui.attached.get(sessionId) as
+    (sessionId ? ui.attached.get(sessionId) : undefined) as
       | { isStreaming?: boolean; cwd?: string; steering?: unknown[]; followUp?: unknown[] }
       | undefined,
   );
@@ -58,7 +66,11 @@
   const steering = $derived(attach?.steering ?? []);
   const followUp = $derived(attach?.followUp ?? []);
 
-  const slashItems = $derived(ui.slashItems(sessionId));
+  // A draft has no commands to offer: `/compact` needs a session, and `/new`
+  // would only clear the field it was typed into.
+  const slashItems = $derived(draft ? [] : ui.slashItems(sessionId));
+  /** true while a draft prompt is being turned into a session (one round-trip) */
+  let creating = $state(false);
 
   /**
    * A queued message's chip text: the first few words only. A queued steer or
@@ -134,6 +146,9 @@
   function send() {
     const v = text.trim();
     if (!v) return;
+    // a draft has nowhere to go until the socket is up: dictation's auto-send
+    // reaches here too, so the guard belongs on the send, not just the button
+    if (draft && !ui.connected) return;
     // A manual send supersedes any pending auto-send. Belt and braces with
     // `startNewUtterance()`: that ends the utterance, this clears the countdown
     // on screen, and either alone would leave the reader looking at a promise
@@ -142,11 +157,15 @@
     // slash commands are local actions, never prompt text
     if (v === "/new") {
       const cwd = attach?.cwd;
-      text = "";
-      if (taEl) taEl.style.height = "auto";
-      startNewUtterance();
-      if (cwd) void ui.newSession(cwd);
+      clearField();
+      // `/new` inside a session means "another one here", so the landing is
+      // pointed at this session's cwd; in a draft there is nothing to leave
+      if (sessionId !== null) ui.goToDraft(cwd);
       refocus();
+      return;
+    }
+    if (sessionId === null) {
+      void startSession(v);
       return;
     }
     // optimistic run state; pi events will settle to idle when done
@@ -158,10 +177,41 @@
       // so submitting mid-run never fails and never interrupts the current turn
       ui.sendPrompt(sessionId, v);
     }
+    clearField();
+    refocus();
+  }
+
+  /** Empty the field, and with it the span the dictated words were tracked at. */
+  function clearField() {
     text = "";
     if (taEl) taEl.style.height = "auto";
     startNewUtterance();
-    refocus();
+  }
+
+  /**
+   * The landing composer's send: the first prompt is what creates the session.
+   *
+   * The field empties at once (the words are on their way, and a second click
+   * must not create a second session), and a failed create puts them back — a
+   * rejected session must not eat what was typed.
+   */
+  async function startSession(prompt: string): Promise<void> {
+    if (creating) return;
+    creating = true;
+    clearField();
+    try {
+      await ui.startDraft(prompt);
+    } catch {
+      // Only restore into an empty field: anything typed while the create was in
+      // flight is newer than this prompt, and overwriting it would be the same
+      // loss in the other direction.
+      if (text.trim() === "") {
+        text = prompt;
+        autosize();
+      }
+    } finally {
+      creating = false;
+    }
   }
 
   function refocus() {
@@ -308,7 +358,11 @@
           <button
             class="text-muted-foreground hover:text-foreground shrink-0 px-1"
             aria-label="Cancel steer"
-            onclick={() => ui.cmd({ type: "pi.cancelQueued", sessionId, kind: "steer", index: i })}
+            onclick={() => {
+              // a draft has no queue; the chip can only belong to a real session
+              if (sessionId)
+                ui.cmd({ type: "pi.cancelQueued", sessionId, kind: "steer", index: i });
+            }}
           >
             <XIcon class="size-3" />
           </button>
@@ -320,8 +374,10 @@
           <button
             class="text-muted-foreground hover:text-foreground shrink-0 px-1"
             aria-label="Cancel follow-up"
-            onclick={() =>
-              ui.cmd({ type: "pi.cancelQueued", sessionId, kind: "followUp", index: i })}
+            onclick={() => {
+              if (sessionId)
+                ui.cmd({ type: "pi.cancelQueued", sessionId, kind: "followUp", index: i });
+            }}
           >
             <XIcon class="size-3" />
           </button>
@@ -362,7 +418,8 @@
       rows={2}
       enterkeyhint="send"
       autocomplete="off"
-      placeholder={dictating ? "listening…" : "…"}
+      disabled={draft && !ui.connected}
+      placeholder={dictating ? "listening…" : draft && !ui.connected ? "connecting…" : "…"}
       aria-describedby={dictationNote ? "dictation-note" : undefined}
       class="min-h-11 max-h-40 resize-none text-chat pr-20"
     ></Textarea>
@@ -398,9 +455,9 @@
           aria-label="Send"
           title="Send"
           onclick={send}
-          disabled={text.trim() === ""}
+          disabled={creating || text.trim() === "" || (draft && !ui.connected)}
         >
-          <ArrowUpIcon />
+          {#if creating}<Spinner class="size-4" />{:else}<ArrowUpIcon />{/if}
         </Button>
       {:else}
         <Button
@@ -409,7 +466,10 @@
           class="pointer-events-auto"
           aria-label="Stop"
           title="Stop"
-          onclick={() => ui.abort(sessionId)}
+          onclick={() => {
+            // only a real session can be running (a draft is always idle)
+            if (sessionId) ui.abort(sessionId);
+          }}
         >
           <SquareIcon class="fill-current" />
         </Button>

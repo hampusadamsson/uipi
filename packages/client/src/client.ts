@@ -436,8 +436,16 @@ export class UipiClient {
   }
 
   async newSession(cwd: string, agentDir?: string): Promise<void> {
-    const m = await this.conn.request<AttachedMsg>({ type: "proto.newSession", cwd, agentDir });
-    await this.onAttached(m);
+    const m = await this.conn.request<AttachedMsg | { type: "proto.error"; message: string }>({
+      type: "proto.newSession",
+      cwd,
+      agentDir,
+    });
+    // A refused create answers with `proto.error`; storing that as if it were an
+    // attached session left a session keyed `undefined` behind and a caller that
+    // believed it had a session to prompt.
+    if (m.type === "proto.error") throw new Error(m.message);
+    await this.onAttached(m as AttachedMsg);
     await this.refreshSessions();
   }
 
@@ -487,6 +495,24 @@ export class UipiClient {
     this.conn.sendFire({ type: "proto.detach", sessionId });
     this.forgetSession(sessionId);
     // the switch to another session may switch cwd, and with it the skills
+    void this.syncSkillsForCwd();
+    this.emit();
+  }
+
+  /**
+   * Leave the view of every attached session, recording nothing.
+   *
+   * The sessions stay live in the server process — only the subscription goes —
+   * so this is "show me my landing again", not "close my work". It is what a
+   * frontend's "new session" affordance calls when its first screen is a draft:
+   * nothing exists until something is sent.
+   */
+  detachAll(): void {
+    for (const id of [...this.attachedSessions.keys()]) {
+      this.conn.sendFire({ type: "proto.detach", sessionId: id });
+      this.forgetSession(id);
+    }
+    this.activeId = null;
     void this.syncSkillsForCwd();
     this.emit();
   }

@@ -111,7 +111,6 @@ async function settle(): Promise<void> {
 
 beforeEach(() => {
   ui.error = null;
-  ui.wantNew = false;
   ui.models = [];
   ui.sessions = [];
   history.replaceState(null, "", "/");

@@ -224,6 +224,41 @@ interface ConfigDoc {
 - No project-skill editing: project scope is listed, never written.
 - No rename. A rename is delete + create, done by hand.
 
+## Decided — the landing is a draft, not a form
+
+**Invariant:** the first screen records nothing. uipi opens on a draft — a loader
+until the socket is up, then a composer — and a session exists only once you
+interact with it. Sending the first prompt is what creates one; leaving the page
+untouched leaves no row, no file, and no session in the sidebar.
+
+- **One composer, two jobs.** `InputBox` takes `sessionId: string | null`. Null
+  is the draft: no run state, no `/compact`, and its Send calls
+  `ui.startDraft(prompt)`, which creates the session in the server's defaults and
+  then prompts it. A draft therefore cannot drift from a session composer —
+  there is one component, so dictation, queued chips and autosizing behave
+  identically before and after the first message.
+- **The create dialog is gone.** It asked for a cwd and a config dir that the
+  server already knows (`--cwd` / `UIPI_AGENT_DIR`, else `process.cwd()` /
+  `~/.pi/agent`). Those two fields were the only reason a session could be
+  created and then abandoned, which is exactly the row the landing must not
+  leave. The defaults are now shown, not asked: the landing names the directory
+  its first prompt will run in, and nothing else in the UI picks a cwd.
+- **`/new` is the same landing.** Typed inside a session it points the draft at
+  that session's cwd (`ui.draftCwd`, cleared once the session is created), so
+  "new" keeps meaning "another one here" without the keystroke creating
+  anything. In a draft it is a no-op on an empty field.
+- **New leaves, it does not close.** `client.detachAll()` ends every
+  subscription and keeps the sessions live in the server process — pi holds them
+  while the browser is gone, and the sidebar still lists them. The URL becomes
+  `/`, because the landing _is_ "nothing attached".
+- **A failed create keeps the words.** The composer empties on Send (the prompt
+  is on its way, and a second click must not create a second session) and puts
+  the text back if the create is refused, so a rejected session never eats what
+  was typed.
+- **Not recorded until the create lands.** Nothing is optimistically added to
+  the sidebar: the row appears with `proto.sessions` after the session exists,
+  so a ghost "new session" row is impossible by construction.
+
 ## Decided — mobile layout (v2: modal-first)
 
 **Invariant:** a narrow screen is not a squeezed desktop. Below `lg`, chrome is
@@ -241,7 +276,7 @@ URL still owns which page is showing.
 - **Every dialog becomes a bottom sheet below `lg`.** `dialog-content.svelte`
   keeps its centred-card form at `lg`+ and slides up from the bottom edge on a
   phone, full width, rounded only at the top, `max-h-[92dvh]` with its own
-  scroller. New-session, UI events, delete confirmations and the skills
+  scroller. UI events, delete confirmations and the skills
   dialogs therefore match without any per-dialog work.
 - **Navigation is a drill-down, not stacked sheets.** The views sheet shows the
   four destinations (Sessions / Skills / Schedules / Settings); picking a page
@@ -254,7 +289,8 @@ URL still owns which page is showing.
   dismissed. A deep link to `/settings` lands with the sheet already up.
 - **Sessions are a drawer.** The real `Sidebar` renders inside the left sheet
   (filter, groups, pinned active row all intact) — the mobile form of the same
-  component, not a copy. New closes the drawer before opening its dialog.
+  component, not a copy. New closes the drawer, because the landing it opens
+  takes the whole screen.
 - **One picker, two presentations.** `components/Picker.svelte` takes a trigger
   snippet and a body snippet: a popover anchored to its chip at `lg`+, a titled
   bottom sheet below it. Role/thinking/model all use it, so the two layouts

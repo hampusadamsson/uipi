@@ -170,9 +170,15 @@ export class UiState {
   configConflicts = new SvelteMap<ConfigId, ConfigConflictView>();
   uiEvents = $state<UiEvent[]>([]);
   error = $state<string | null>(null);
-  /** transient UI-only flag: the "new session" modal is open */
-  wantNew = $state(false);
-
+  /**
+   * The cwd the coming session will start in, or null for the server's default.
+   *
+   * Held here rather than in the composer because the sidebar's New and `/new`
+   * both lead to the same landing and must agree about where it points; it is
+   * cleared as soon as the session is created, so the next landing is back on
+   * the default.
+   */
+  draftCwd = $state<string | null>(null);
   attached = new SvelteMap<string, AttachedSession>();
   runState = new SvelteMap<string, RunState>();
   liveEvents = new SvelteMap<string, unknown[]>();
@@ -397,6 +403,37 @@ export class UiState {
   }
 
   /**
+   * The landing's send: create the session *and* prompt it, in that order.
+   *
+   * The landing shows no session until someone interacts with it, so the first
+   * prompt is what makes one: a session is only recorded once something is sent.
+   * The config dir is the server's own default — the landing carries no fields
+   * for it, and nothing else in the UI creates a session with a caller-chosen
+   * one. The cwd is the server's default too, unless the reader arrived from a
+   * session's `/new` (see {@link draftCwd}).
+   *
+   * Rejects when the create is refused, so the composer can keep the prompt.
+   */
+  async startDraft(prompt: string): Promise<void> {
+    const cwd = this.draftCwd ?? this.defaults?.cwd ?? "";
+    await this.newSession(cwd, this.defaults?.agentDir || undefined);
+    // one landing, one session: the next one starts from the default again
+    this.draftCwd = null;
+    // the client's own id, not the mirror: the create just answered with it and
+    // the mirror catches up on the next sync — reading the mirror here would
+    // call a successful create "no session" for one tick
+    const id = this.client.activeId;
+    // a create that reported no session has nowhere to send: the prompt would
+    // vanish, so treat it as a failed send and let the composer keep it
+    if (!id) throw new Error("the server created no session");
+    // The create already rewrote the URL from the landing. Only a page route
+    // (`/skills`, `/schedules`, `/settings`) is left alone by `syncUrl`, so
+    // that is the one case that has to navigate explicitly.
+    if (isPagePath(location.pathname)) this.goToSessionsPage();
+    this.sendPrompt(id, prompt);
+  }
+
+  /**
    * Start a session for one skill: attach a fresh session in the cwd the user is
    * working in, then send the skill as an ordinary prompt.
    *
@@ -428,6 +465,26 @@ export class UiState {
   detach(id: string) {
     this.client.detach(id);
     this.syncUrl();
+  }
+
+  /**
+   * Return to the landing: the first screen, where no session exists yet.
+   *
+   * The attached sessions stay live in the server process (pi keeps them while
+   * the browser is closed), so this only leaves their view — nothing is closed,
+   * nothing is recorded, and the sidebar still lists them. The URL follows,
+   * because the landing *is* `/` with nothing attached.
+   *
+   * `cwd` is the directory the coming session should start in, for the one case
+   * that knows better than the server's default: `/new` typed inside a session,
+   * where "a new one" means "another one here". Omitted means the default.
+   */
+  goToDraft(cwd?: string): void {
+    this.client.detachAll();
+    this.draftCwd = cwd?.trim() ? cwd.trim() : null;
+    // the landing is `/` with nothing attached, so a page route has to be left
+    if (location.pathname !== "/") history.pushState(null, "", "/");
+    this.page = "sessions";
   }
 
   cmd(m: C2S): void {

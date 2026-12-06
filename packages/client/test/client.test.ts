@@ -121,6 +121,11 @@ class FakeServer {
     } as S2C);
   }
 
+  /** every proto.detach the client sent, in order */
+  detached: string[] = [];
+  /** how many sessions the client asked to create (a detach must not add one) */
+  newSessions = 0;
+
   respond(socket: FakeSocket, msg: Record<string, unknown>): void {
     const reply = (m: S2C) =>
       socket.deliver({ ...m, ...(msg.id !== undefined ? { id: msg.id } : {}) } as S2C);
@@ -293,6 +298,7 @@ class FakeServer {
       case "proto.newSession":
       case "proto.openSession":
       case "proto.attach":
+        if (msg.type === "proto.newSession") this.newSessions++;
         // stand-ins for a restarted server: the session is gone, and its file
         // is gone with it, so neither re-attach nor re-open can succeed
         if (msg.type === "proto.attach" && this.failAttach) {
@@ -320,6 +326,12 @@ class FakeServer {
           followUp: [],
           sessionFile: this.sessionFile,
         } as S2C);
+        break;
+      case "proto.detach":
+        // real server: the subscriber stops receiving frames; the session itself
+        // stays live in the process (pi keeps it while the browser is gone)
+        this.detached.push(String(msg.sessionId));
+        reply({ type: "proto.detached", sessionId: msg.sessionId } as S2C);
         break;
       case "proto.setSessionName": {
         // real server: pi trims and persists the name itself (an empty name
@@ -1644,6 +1656,35 @@ describe("UipiClient headless", () => {
       client.detach("sess-1");
       await flush();
       expect(client.sessionName("sess-1")).toBeNull();
+    });
+  });
+
+  describe("detachAll", () => {
+    // The landing needs "show me nothing" without closing anything: sessions stay
+    // live in the server process while the browser is closed, so a frontend that
+    // leaves every attachment must not ask the server to forget them.
+    it("ends every subscription, clears the view, and records nothing", async () => {
+      server.name = "deploy helper";
+      await client.newSession("/proj");
+      expect(client.attachedSessionsList).toHaveLength(1);
+
+      client.detachAll();
+      await flush();
+
+      expect(client.attachedSessionsList).toHaveLength(0);
+      expect(client.activeId).toBeNull();
+      expect(client.activePath()).toBe("/");
+      expect(client.sessionName("sess-1")).toBeNull();
+      // one detach per attachment, and no session created along the way
+      expect(server.detached).toEqual(["sess-1"]);
+      expect(server.newSessions).toBe(1);
+    });
+
+    it("with nothing attached is a no-op", () => {
+      client.detachAll();
+
+      expect(server.detached).toEqual([]);
+      expect(client.activeId).toBeNull();
     });
   });
 
