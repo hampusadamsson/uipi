@@ -102,6 +102,9 @@
 
   function onInput() {
     const v = text;
+    // Typing is the reader taking over: a countdown armed by speech must not
+    // fire a moment later and override the edit they are making.
+    if (sendAt !== null) cancelAutoSend();
     // The dictated span is an offset into this text. When the text no longer
     // holds it at that offset — the reader cleared the field, or edited the
     // span away — the utterance is over: forget the span *and* restart the
@@ -131,6 +134,11 @@
   function send() {
     const v = text.trim();
     if (!v) return;
+    // A manual send supersedes any pending auto-send. Belt and braces with
+    // `startNewUtterance()`: that ends the utterance, this clears the countdown
+    // on screen, and either alone would leave the reader looking at a promise
+    // the app no longer means.
+    cancelAutoSend();
     // slash commands are local actions, never prompt text
     if (v === "/new") {
       const cwd = attach?.cwd;
@@ -181,6 +189,7 @@
   function startNewUtterance() {
     forgetDictated();
     if (dictation?.listening) dictation.reset();
+    sendAt = null;
   }
 
   // ------------------------------------------------------------- dictation
@@ -205,6 +214,27 @@
   }
 
   let dictation: ReturnType<typeof createDictation> | null = null;
+  /**
+   * When the automatic send fires, or null when nothing is counting down.
+   *
+   * Auto-send starts an agent run on the reader's behalf, which is the most
+   * consequential thing this component can do without a click. So it is never
+   * silent: the composer renders a live countdown with a Cancel while this is
+   * set, and any typing or manual send clears it.
+   */
+  let sendAt = $state<number | null>(null);
+  let nowTick = $state(0);
+  // A second hand, only while a countdown is on screen.
+  $effect(() => {
+    if (sendAt === null) return;
+    const t = setInterval(() => (nowTick = Date.now()), 250);
+    return () => clearInterval(t);
+  });
+  const secondsLeft = $derived(
+    sendAt === null
+      ? null
+      : Math.max(0, Math.ceil((sendAt - Math.max(nowTick, Date.now())) / 1000)),
+  );
 
   function toggleDictation() {
     if (dictation?.listening) {
@@ -223,6 +253,7 @@
       onText: onDictationText,
       onStop: (reason) => {
         dictating = false;
+        sendAt = null;
         // The transcript stays: it is the reader's words, and losing it on stop
         // would be the one unforgivable behaviour here. It stops being a
         // replaceable segment, though — the next run appends after it.
@@ -233,8 +264,24 @@
       onState: (state) => {
         dictating = state === "listening";
       },
+      // The reader stopped talking: submit what was said, exactly as if they
+      // had pressed Send themselves.
+      onSilence: () => {
+        sendAt = null;
+        send();
+      },
+      onArmedChange: (deadline) => {
+        sendAt = deadline;
+        if (deadline !== null) nowTick = Date.now();
+      },
     });
     dictation.start();
+  }
+
+  /** The reader's own action beats a pending timer. */
+  function cancelAutoSend() {
+    dictation?.disarm();
+    sendAt = null;
   }
 
   // A composer that goes away must let go of the microphone; a browser that
@@ -374,6 +421,22 @@
          stopped is worth reading next to where it stopped. -->
     <p id="dictation-note" class="mt-1 text-[10px] text-destructive" role="status">
       {dictationNote}
+    </p>
+  {:else if secondsLeft !== null}
+    <!-- A countdown, not a toast: the reader can always see the send coming and
+         stop it. `polite` because it is an offer, not an alarm. -->
+    <p
+      class="mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground"
+      role="status"
+      aria-live="polite"
+      data-testid="dictation-countdown"
+    >
+      <span>sending in {secondsLeft}s</span>
+      <button
+        type="button"
+        class="underline underline-offset-2 hover:text-foreground"
+        onclick={cancelAutoSend}>keep editing</button
+      >
     </p>
   {/if}
 </div>

@@ -417,15 +417,35 @@ one group, and only the answer is always on screen.
 
 ## Decided — dictation in the composer (v1.6)
 
-**Invariant:** dictation is an input method, not a submit. It writes words into
-whatever the reader is composing and stops there. Sending stays Send.
+**Invariant:** dictation is an input method with a visible deadline. It writes
+words into whatever the reader is composing, and only sends on its own when the
+reader has demonstrably stopped talking — with the countdown on screen and
+cancellable. A prompt starts an expensive agent run, so nothing here is silent.
 
-A phone assistant auto-submits after a pause and keeps listening. That is wrong
-here on three counts: a prompt starts an expensive agent run, it interrupts
-whatever the agent was doing, and the reader must be able to see and edit the
-words before they become a turn. Nothing is ever auto-sent, and stopping
-dictation never clears the field.
+A phone assistant auto-submits after a pause and keeps listening. That shape is
+right — hands-free use is the point — but it must not be allowed to surprise
+anyone: the reader can always see the send coming and stop it, and any action of
+their own (typing, pressing Send) supersedes it.
 
+- **Auto-send is a visible deadline, not a hidden timer.** 2.5s after the last
+  speech event (`SILENCE_MS`), the composer sends the transcript. While the
+  countdown runs, `sending in Ns · keep editing` sits under the field: an
+  offer, not an alarm (`role="status"`, `aria-live="polite"`). "keep editing"
+  cancels; so does typing anything, so does pressing Send. The rule lives in
+  `SpeechController` (`silenceMs` + `onSilence`/`onArmedChange`), not in the
+  component, so it is testable without a DOM and a second frontend gets it free.
+- **The clock is on speech, not on the recognizer.** Every result — interim or
+  final — resets it, because waiting for a _final_ result would let a long
+  unfinalised sentence fire mid-word. Silence before any speech never fires: an
+  open microphone is not a prompt, and an idle tab must not send nothing.
+- **A trailing interim is included.** The send text is `final + interim`, so the
+  last word spoken before the pause is not dropped just because the recognizer
+  had not committed it yet.
+- **One fire per utterance.** The timer is single-shot; after it fires, dictation
+  continues for the next prompt but nothing sends until something is said again.
+- **It never outlives the reader's intent.** `stop()` and `dispose()` disarm, and
+  a manual Send disarms as well as resetting — a stale "sending in 2s" under an
+  empty field would be a lie about what the app is about to do.
 - **Where it lives.** `packages/web/src/lib/speech.ts` is a framework-free
   controller over the Web Speech API; `lib/dictation.ts` is the thin browser
   adapter; `InputBox.svelte` owns the button. It is deliberately _not_ in
@@ -478,18 +498,31 @@ dictation never clears the field.
 ### Shipped with it
 
 - Web: `lib/speech.ts` (`SpeechController`, `mergeParts`, `detectSpeechEnv`,
-  `speechBlocker`), `lib/dictation.ts` (browser env + factory), the mic button in
-  `InputBox.svelte`
-- Tests: `speech.test.ts` (27 cases: merge rules, capability detection, rebuild
+  `speechBlocker`, the silence countdown), `lib/dictation.ts` (browser env +
+  factory), the mic button and countdown in `InputBox.svelte`
+- Tests: `speech.test.ts` (38 cases: merge rules, capability detection, rebuild
   not append, cross-restart accumulation, one recogniser per session, release on
-  stop/dispose, the three error classes, transcript kept on stop),
-  `input-box-dictation.svelte.test.ts` (14 cases: writes-not-sends, interim
+  stop/dispose, the three error classes, transcript kept on stop, and 11
+  auto-send cases — fires once, resets on every speech event, includes a
+  trailing interim, never fires on silence alone, disarmed by the reader, off
+  when `silenceMs` is 0),
+  `input-box-dictation.svelte.test.ts` (18 cases: writes-then-sends, interim
   replaced, typed text preserved, caret vs append, unmount releases the mic,
-  failure keeps the words, re-start does not double, and the two
-  utterance-boundary cases — mutation-checked: both fail when `reset()` is
-  dropped from the Send/clear path)
+  failure keeps the words, re-start does not double, the two utterance-boundary
+  cases, and the countdown — shown, cancelled by "keep editing", cancelled by
+  typing, cleared by a manual send)
 
 ### Known limits (accepted)
+
+- **The silence window is not a setting.** 2.5s is a constant (`SILENCE_MS`). A
+  per-user preference would need somewhere to live, and the honest place for a
+  different feel is the constant.
+- **Auto-send is always on for dictation.** There is no "dictate but do not
+  send" mode: stopping the mic (or "keep editing") is that mode. A checkbox
+  would be a second state to explain for a case the countdown already covers.
+- **A long pause mid-sentence sends.** The clock is a silence window, not a
+  thought detector; pausing ~2.5s to consider a clause sends what you have.
+  "keep editing" is the recovery.
 
 - **Chrome and Safari send audio to their vendor's speech service.** Transcribing
   offline would mean shipping a model and a WASM runtime; the browser API is the

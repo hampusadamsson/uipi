@@ -167,9 +167,11 @@ Server binds to 127.0.0.1 only (unless you set `UIPI_HOST`).
 - Slash-command autocomplete, `@file` passthrough, Enter send / Shift+Enter newline
 - steer/followUp queued chips with cancel, Stop (abort)
 - **Dictation** — a mic button in the composer transcribes speech into the prompt
-  via the browser's Web Speech API. It writes text and never sends: a prompt is
-  expensive and worth reading first. Works on Chrome/Edge/Safari (and Android;
-  iOS Safari too), needs `https://` or `localhost`, and says which is missing.
+  via the browser's Web Speech API, and sends it automatically after ~2.5s of
+  silence. The countdown is visible and cancellable ("sending in 2s · keep
+  editing"), and typing or pressing Send cancels it. Works on
+  Chrome/Edge/Safari (and Android; iOS Safari too), needs `https://` or
+  `localhost`, and says which is missing.
 - Extension dialogs/selects as web modals
 - Skills page — pi's own skills for the active cwd; one click starts a session
   running that skill

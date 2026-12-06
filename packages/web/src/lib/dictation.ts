@@ -39,7 +39,15 @@ export interface DictationHandlers {
   /** Dictation ended; `reason` is a sentence to show when it is worth showing. */
   onStop: (reason?: string) => void;
   onState?: (state: SpeechState) => void;
+  /** The reader stopped talking; `text` is what to send. */
+  onSilence?: (text: string) => void;
+  /** A countdown started (`deadline`, unix ms) or was cancelled (`null`). */
+  onArmedChange?: (deadline: number | null) => void;
 }
+
+/** Quiet period that ends an utterance. Comfortable to think in, short enough
+ * not to feel stuck. */
+export const SILENCE_MS = 2500;
 
 /**
  * Create a dictation controller bound to this browser's recogniser.
@@ -50,9 +58,12 @@ export interface DictationHandlers {
 export function createDictation(handlers: DictationHandlers): SpeechController {
   return new SpeechController({
     env: readEnv(),
+    silenceMs: SILENCE_MS,
     onUpdate: ({ final, interim }) => handlers.onText(join(final, interim)),
     onStop: handlers.onStop,
     onState: handlers.onState,
+    onSilence: handlers.onSilence,
+    onArmedChange: handlers.onArmedChange,
   });
 }
 

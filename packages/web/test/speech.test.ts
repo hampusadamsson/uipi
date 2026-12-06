@@ -55,7 +55,7 @@ class FakeRecognizer implements Recognizer {
   }
 }
 
-function setup(overrides: { secureContext?: boolean; recognizer?: null } = {}) {
+function setup(overrides: { secureContext?: boolean; recognizer?: null; silenceMs?: number } = {}) {
   const made: FakeRecognizer[] = [];
   class Tracked extends FakeRecognizer {
     constructor() {
@@ -67,6 +67,8 @@ function setup(overrides: { secureContext?: boolean; recognizer?: null } = {}) {
   const problems: string[] = [];
   const stops: (string | undefined)[] = [];
   const states: string[] = [];
+  const sends: string[] = [];
+  const armed: (number | null)[] = [];
 
   const controller = new SpeechController({
     env: {
@@ -75,13 +77,16 @@ function setup(overrides: { secureContext?: boolean; recognizer?: null } = {}) {
     },
     lang: "en-US",
     restartDelayMs: 1,
+    silenceMs: overrides.silenceMs ?? 0,
     onUpdate: (u) => updates.push(u),
     onProblem: (m) => problems.push(m),
     onStop: (r) => stops.push(r),
     onState: (s) => states.push(s),
+    onSilence: (t) => sends.push(t),
+    onArmedChange: (d) => armed.push(d),
   });
 
-  return { controller, made, updates, problems, stops, states };
+  return { controller, made, updates, problems, stops, states, sends, armed };
 }
 
 /** Wait for the controller's restart timer (1ms in these tests). */
@@ -343,5 +348,138 @@ describe("errors", () => {
 
     expect(problems).toHaveLength(1);
     expect(controller.listening).toBe(false);
+  });
+});
+
+describe("auto-send on silence", () => {
+  /** Comfortably longer than the 20ms silence used below. */
+  const wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+
+  it("sends the transcript once the reader stops talking", async () => {
+    const { controller, made, sends } = setup({ silenceMs: 20 });
+    controller.start();
+    made[0].say([["write a haiku", true]]);
+
+    await wait();
+
+    expect(sends).toEqual(["write a haiku"]);
+  });
+
+  it("includes an unfinalised interim, so a trailing word is not dropped", async () => {
+    const { controller, made, sends } = setup({ silenceMs: 20 });
+    controller.start();
+    made[0].say([
+      ["write a", true],
+      ["haiku about snow", false],
+    ]);
+
+    await wait();
+
+    expect(sends).toEqual(["write a haiku about snow"]);
+  });
+
+  it("waits for a later utterance instead of firing early", async () => {
+    // The clock must reset on every speech event: a long sentence is not
+    // silence in the middle of it.
+    const { controller, made, sends } = setup({ silenceMs: 30 });
+    controller.start();
+    made[0].say([["first part", true]]);
+    await wait(20);
+    made[0].say([
+      ["first part", true],
+      [" second part", false],
+    ]);
+    await wait(20);
+    expect(sends).toEqual([]);
+
+    await wait(25);
+    expect(sends).toEqual(["first part second part"]);
+  });
+
+  it("never fires before anything was said", async () => {
+    // An open microphone is not a prompt: silence on its own must send nothing.
+    const { controller, sends } = setup({ silenceMs: 10 });
+    controller.start();
+    await wait();
+    expect(sends).toEqual([]);
+  });
+
+  it("fires once, not on every quiet period", async () => {
+    const { controller, made, sends } = setup({ silenceMs: 15 });
+    controller.start();
+    made[0].say([["only once", true]]);
+    await wait(40);
+
+    expect(sends).toEqual(["only once"]);
+  });
+
+  it("is disarmed by the reader's own action", async () => {
+    const { controller, made, sends } = setup({ silenceMs: 30 });
+    controller.start();
+    made[0].say([["do not send this", true]]);
+
+    controller.disarm();
+    await wait(50);
+
+    expect(sends).toEqual([]);
+  });
+
+  it("reports the countdown so the UI can show it", async () => {
+    const { controller, made, armed } = setup({ silenceMs: 20 });
+    controller.start();
+    made[0].say([["hello", true]]);
+
+    // armed with a deadline...
+    expect(typeof armed.at(-1)).toBe("number");
+    expect(armed.at(-1)!).toBeGreaterThan(Date.now());
+
+    await wait();
+    // ...and cleared when it fires
+    expect(armed.at(-1)).toBeNull();
+  });
+
+  it("clears the countdown when disarmed or stopped", async () => {
+    const { controller, made, armed } = setup({ silenceMs: 500 });
+    controller.start();
+    made[0].say([["hello", true]]);
+    controller.disarm();
+    expect(armed.at(-1)).toBeNull();
+
+    made.at(-1)!.say([["again", true]]);
+    expect(typeof armed.at(-1)).toBe("number");
+    controller.stop();
+    expect(armed.at(-1)).toBeNull();
+  });
+
+  it("sends nothing when the recognizer emits only blanks", async () => {
+    const { controller, made, sends } = setup({ silenceMs: 10 });
+    controller.start();
+    made[0].say([["   ", true]]);
+    await wait();
+
+    expect(sends).toEqual([]);
+  });
+
+  it("does nothing at all when silenceMs is 0", async () => {
+    // Auto-send is off by default: a controller must be explicitly asked to
+    // act on the reader's behalf.
+    const { controller, made, sends, armed } = setup({ silenceMs: 0 });
+    controller.start();
+    made[0].say([["hello", true]]);
+    await wait();
+
+    expect(sends).toEqual([]);
+    expect(armed).toEqual([]);
+  });
+
+  it("does not fire after the reader stopped dictation", async () => {
+    const { controller, made, sends } = setup({ silenceMs: 20 });
+    controller.start();
+    made[0].say([["hello", true]]);
+    controller.stop();
+
+    await wait();
+
+    expect(sends).toEqual([]);
   });
 });

@@ -112,6 +112,24 @@ export interface SpeechControllerOptions {
   onProblem?: (message: string) => void;
   /** Every state transition, for the button's own presentation. */
   onState?: (state: SpeechState) => void;
+  /**
+   * Quiet period, in ms, that counts as "done talking". `0` disables auto-send.
+   *
+   * This is the only thing in the controller that acts on the reader's behalf,
+   * so the rule is narrow: the clock starts on a speech event, is reset by every
+   * later one, and fires once. Silence before any speech never fires — an idle
+   * microphone must not send an empty prompt — and {@link SpeechController.disarm}
+   * (typing, sending by hand) cancels a countdown that is already running.
+   */
+  silenceMs?: number;
+  /** Fired at the end of a quiet period, with the transcript to send. */
+  onSilence?: (text: string) => void;
+  /**
+   * The countdown was armed (`deadline` = `Date.now()` when it fires) or
+   * disarmed (`null`). The composer renders it, so the reader always sees a
+   * send coming and can stop it; nothing here is silent.
+   */
+  onArmedChange?: (deadline: number | null) => void;
 }
 
 /** The recogniser as this browser spells it: standard, then the WebKit prefix. */
@@ -189,6 +207,12 @@ export class SpeechController {
   private committed = "";
   /** The committed text as of the last result, folded in on `onend`. */
   private pendingFinal = "";
+  /** The live guess that has not been committed yet. */
+  private interim = "";
+  /** Pending auto-send, or null when no countdown is running. */
+  private silenceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Whether speech has been heard since the last countdown fired or was reset. */
+  private heard = false;
 
   constructor(opts: SpeechControllerOptions) {
     this.opts = opts;
@@ -216,6 +240,8 @@ export class SpeechController {
     this.unknownErrors = 0;
     this.committed = "";
     this.pendingFinal = "";
+    this.interim = "";
+    this.heard = false;
     this.emit({ interim: "", final: "" });
     this.emitState("listening");
     this.spawn();
@@ -242,11 +268,44 @@ export class SpeechController {
     if (!this.committed && !this.pendingFinal) return;
     this.committed = "";
     this.pendingFinal = "";
+    this.interim = "";
+    this.heard = false;
     this.networkErrors = 0;
     this.unknownErrors = 0;
+    this.disarm();
     this.clearRestart();
     this.teardown();
     this.spawn();
+  }
+
+  /**
+   * Cancel a countdown that has not fired yet, without ending the utterance.
+   *
+   * Called when the reader does something themselves — types, or presses Send.
+   * Their action is the decision; a timer firing a moment later would be the
+   * app overruling it.
+   */
+  disarm(): void {
+    if (this.silenceTimer === null) return;
+    clearTimeout(this.silenceTimer);
+    this.silenceTimer = null;
+    this.opts.onArmedChange?.(null);
+  }
+
+  /** Arm the auto-send countdown for the text heard so far. */
+  private armSilence(final: string, interim: string): void {
+    const ms = this.opts.silenceMs ?? 0;
+    if (ms <= 0 || !this.opts.onSilence) return;
+    this.disarm();
+    this.heard = true;
+    this.silenceTimer = setTimeout(() => {
+      this.silenceTimer = null;
+      this.opts.onArmedChange?.(null);
+      const text = joinText(final, interim).trim();
+      if (!text) return;
+      this.opts.onSilence?.(text);
+    }, ms);
+    this.opts.onArmedChange?.(Date.now() + ms);
   }
 
   /** Stop and let go of the microphone. Safe to call when idle. */
@@ -254,6 +313,7 @@ export class SpeechController {
     if (!this.wants && !this.rec && !this.starting) return;
     this.wants = false;
     this.clearRestart();
+    this.disarm();
     this.teardown();
     // Deliberately no text update here. What was heard is already in the
     // caller's hands (it owns the composer's text), and emitting an empty
@@ -261,6 +321,8 @@ export class SpeechController {
     // The next `start()` is what clears.
     this.committed = "";
     this.pendingFinal = "";
+    this.interim = "";
+    this.heard = false;
     this.emitState("stopped");
     this.opts.onStop();
   }
@@ -269,6 +331,7 @@ export class SpeechController {
   dispose(): void {
     this.wants = false;
     this.clearRestart();
+    this.disarm();
     this.teardown();
   }
 
@@ -319,7 +382,12 @@ export class SpeechController {
       // Reporting the total (not a delta) is what makes a restart invisible.
       const final = joinText(this.committed, sessionFinal);
       this.pendingFinal = final;
+      this.interim = interim;
       this.emit({ final, interim });
+      // Any speech, final or interim, proves the reader is still talking and
+      // restarts the countdown. An interim-only event still counts: waiting for
+      // a final result would let a long un-finalised sentence fire mid-word.
+      if (final || interim) this.armSilence(final || this.committed, interim);
     };
 
     instance.onerror = (event) => this.handleError(event.error);
@@ -389,6 +457,7 @@ export class SpeechController {
   private fail(message: string): void {
     this.wants = false;
     this.clearRestart();
+    this.disarm();
     this.teardown();
     this.emitState("stopped");
     this.opts.onProblem?.(message);

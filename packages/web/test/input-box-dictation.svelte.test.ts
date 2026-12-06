@@ -342,3 +342,97 @@ describe("dictating a second prompt", () => {
     expect(made).toHaveLength(1);
   });
 });
+
+describe("automatic send on silence", () => {
+  /** The composer uses the real 2.5s silence window; drive timers instead. */
+  const advance = (ms: number) => vi.advanceTimersByTime(ms);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("sends the prompt after a pause, and says so before it does", async () => {
+    const send = vi.spyOn(ui, "sendPrompt").mockImplementation(() => {});
+    await render();
+    click(mic());
+
+    made[0].say([["fix the build", true]]);
+    flushSync();
+    expect(textarea().value).toBe("fix the build");
+
+    // armed: the reader can see it coming
+    const countdown = host.querySelector("[data-testid=dictation-countdown]");
+    expect(countdown).not.toBeNull();
+    expect(countdown!.textContent).toMatch(/sending in \d+s/);
+    expect(send).not.toHaveBeenCalled();
+
+    advance(2600);
+    flushSync();
+
+    expect(send).toHaveBeenCalledWith(SID, "fix the build");
+    expect(textarea().value).toBe("");
+    expect(host.querySelector("[data-testid=dictation-countdown]")).toBeNull();
+  });
+
+  it("lets the reader cancel the countdown and keep editing", async () => {
+    const send = vi.spyOn(ui, "sendPrompt").mockImplementation(() => {});
+    await render();
+    click(mic());
+    made[0].say([["fix the build", true]]);
+    flushSync();
+
+    const keep = [...host.querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "keep editing",
+    )!;
+    click(keep);
+    advance(2600);
+    flushSync();
+
+    expect(send).not.toHaveBeenCalled();
+    expect(textarea().value).toBe("fix the build");
+    expect(host.querySelector("[data-testid=dictation-countdown]")).toBeNull();
+  });
+
+  it("is cancelled by the reader typing", async () => {
+    const send = vi.spyOn(ui, "sendPrompt").mockImplementation(() => {});
+    await render();
+    click(mic());
+    made[0].say([["fix the build", true]]);
+    flushSync();
+
+    type("fix the build now");
+    advance(2600);
+    flushSync();
+
+    expect(send).not.toHaveBeenCalled();
+    expect(textarea().value).toBe("fix the build now");
+  });
+
+  it("clears the countdown when the reader sends by hand", async () => {
+    const send = vi.spyOn(ui, "sendPrompt").mockImplementation(() => {});
+    await render();
+    click(mic());
+    made[0].say([["first", true]]);
+    flushSync();
+    expect(host.querySelector("[data-testid=dictation-countdown]")).not.toBeNull();
+
+    type("first");
+    textarea().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    flushSync();
+
+    expect(send).toHaveBeenCalledTimes(1);
+    // The pending countdown is gone, not just harmless: a stale "sending in 2s"
+    // under an empty field would be a lie about what the app is about to do.
+    expect(host.querySelector("[data-testid=dictation-countdown]")).toBeNull();
+
+    advance(2600);
+    flushSync();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
