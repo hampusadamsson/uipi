@@ -102,6 +102,14 @@
 
   function onInput() {
     const v = text;
+    // The dictated span is an offset into this text. When the text no longer
+    // holds it at that offset — the reader cleared the field, or edited the
+    // span away — the utterance is over: forget the span *and* restart the
+    // recognizer, because its own `results` array is still holding the words it
+    // heard and would report them again as part of the next sentence.
+    if (dictated && v.slice(dictatedAt, dictatedAt + dictated.length) !== dictated) {
+      startNewUtterance();
+    }
     if (v.startsWith("/") && !v.includes(" ")) {
       acItems = slashItems.filter((s) => s.startsWith(v));
       acIndex = 0;
@@ -128,6 +136,7 @@
       const cwd = attach?.cwd;
       text = "";
       if (taEl) taEl.style.height = "auto";
+      startNewUtterance();
       if (cwd) void ui.newSession(cwd);
       refocus();
       return;
@@ -143,11 +152,35 @@
     }
     text = "";
     if (taEl) taEl.style.height = "auto";
+    startNewUtterance();
     refocus();
   }
 
   function refocus() {
     requestAnimationFrame(() => taEl?.focus());
+  }
+
+  /**
+   * The field was emptied by something other than dictation (Send, `/new`).
+   *
+   * The tracked span describes where dictated words sit *in this text*, so it
+   * has to move with the text: leaving it behind is what re-inserted the last
+   * prompt's words at the next update.
+   */
+  function forgetDictated() {
+    dictated = "";
+    dictatedAt = 0;
+  }
+
+  /**
+   * A prompt just went out and the field is empty: the next thing spoken is a
+   * new message, not a continuation. Re-anchors the span at the (now empty)
+   * start and tells the recognizer to forget the sentence it just heard, since
+   * its `results` array is still holding it.
+   */
+  function startNewUtterance() {
+    forgetDictated();
+    if (dictation?.listening) dictation.reset();
   }
 
   // ------------------------------------------------------------- dictation

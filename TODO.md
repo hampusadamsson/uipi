@@ -448,6 +448,14 @@ dictation never clears the field.
   focused (editing mid-prompt) and appends when it is not — an unfocused
   textarea reports `selectionStart: 0`, and silently dictating over the front of
   an existing prompt is nobody's intent.
+- **An utterance ends when its text leaves the composer.** Send (and `/new`) clears
+  the field, and so does the reader deleting the dictated words; either way the
+  dictated span is forgotten _and_ the recogniser is replaced. The recogniser's
+  own `results` array is the only copy of what it heard, so a fresh instance is
+  the only way to forget it — without that, the sent sentence came back
+  prepended to the next prompt. A silent 60s restart is not an utterance end:
+  the committed text is folded in and dictation keeps accumulating, because
+  losing those words would be as wrong as duplicating them.
 - **One recogniser at a time, released deliberately.** Every restart tears the
   old instance down (a reused one keeps its `results`), and `dispose()` on
   unmount lets the microphone go — a tab that keeps it open leaves the recording
@@ -475,9 +483,11 @@ dictation never clears the field.
 - Tests: `speech.test.ts` (27 cases: merge rules, capability detection, rebuild
   not append, cross-restart accumulation, one recogniser per session, release on
   stop/dispose, the three error classes, transcript kept on stop),
-  `input-box-dictation.svelte.test.ts` (10 cases: writes-not-sends, interim
+  `input-box-dictation.svelte.test.ts` (14 cases: writes-not-sends, interim
   replaced, typed text preserved, caret vs append, unmount releases the mic,
-  failure keeps the words, re-start does not double)
+  failure keeps the words, re-start does not double, and the two
+  utterance-boundary cases — mutation-checked: both fail when `reset()` is
+  dropped from the Send/clear path)
 
 ### Known limits (accepted)
 

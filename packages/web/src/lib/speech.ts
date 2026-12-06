@@ -221,6 +221,34 @@ export class SpeechController {
     this.spawn();
   }
 
+  /**
+   * Begin a new utterance inside a running dictation.
+   *
+   * Dictation is meant to survive a Send: the reader posts one prompt and keeps
+   * talking. Without this the recognizer's `results` still hold the sentence
+   * that was just sent, and the next update re-emits it as part of the new
+   * prompt — the previous message prepended to every one after it.
+   *
+   * Resetting is a *restart*, not a flag: the browser's `results` array is the
+   * only copy of what it has heard, so a fresh recognizer is the only way to
+   * forget it. When nothing was said there is nothing to clear and the running
+   * instance is left alone, so an idle dictation is not churned.
+   *
+   * Deliberately emits no text update: the caller has already moved the text it
+   * owns, and an empty update here would land on top of it.
+   */
+  reset(): void {
+    if (!this.wants) return;
+    if (!this.committed && !this.pendingFinal) return;
+    this.committed = "";
+    this.pendingFinal = "";
+    this.networkErrors = 0;
+    this.unknownErrors = 0;
+    this.clearRestart();
+    this.teardown();
+    this.spawn();
+  }
+
   /** Stop and let go of the microphone. Safe to call when idle. */
   stop(): void {
     if (!this.wants && !this.rec && !this.starting) return;

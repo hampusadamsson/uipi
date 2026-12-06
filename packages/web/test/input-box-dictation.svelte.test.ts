@@ -257,3 +257,88 @@ describe("dictation", () => {
     expect(textarea().value).toBe("first second");
   });
 });
+
+describe("dictating a second prompt", () => {
+  /**
+   * Send does not stop dictation: the reader keeps talking. But the recognizer
+   * that was running still holds the sentence that was just sent in its
+   * `results` array, and would report it again as part of the next utterance —
+   * which is exactly how the previous prompt came back prepended. So Send ends
+   * the utterance: the span is forgotten and the recognizer is replaced.
+   */
+  it("does not prepend the previous prompt after Send", async () => {
+    const send = vi.spyOn(ui, "sendPrompt").mockImplementation(() => {});
+    await render();
+    click(mic());
+
+    made[0].say([["first message", true]]);
+    flushSync();
+    expect(textarea().value).toBe("first message");
+
+    type("first message");
+    textarea().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    flushSync();
+    expect(send).toHaveBeenCalledWith(SID, "first message");
+    expect(textarea().value).toBe("");
+    // the utterance ended: a fresh recognizer, with an empty results array
+    expect(made).toHaveLength(2);
+
+    // the abandoned instance is detached, so even a late event from it is inert
+    made[0].say([
+      ["first message", true],
+      ["stale words", true],
+    ]);
+    flushSync();
+    expect(textarea().value).toBe("");
+
+    made[1].say([["second message", true]]);
+    flushSync();
+    expect(textarea().value).toBe("second message");
+  });
+
+  it("does not prepend the previous prompt after the reader clears the field", async () => {
+    await render();
+    click(mic());
+
+    made[0].say([["first message", true]]);
+    flushSync();
+
+    type("");
+    expect(made).toHaveLength(2);
+
+    made[1].say([["second message", true]]);
+    flushSync();
+
+    expect(textarea().value).toBe("second message");
+  });
+
+  it("still accumulates across the browser's own 60s restart", async () => {
+    // The counter-case: ending the utterance resets, a silent restart does not.
+    // Losing words there would be as wrong as duplicating them here.
+    await render();
+    click(mic());
+    made[0].say([["half a thought", true]]);
+    flushSync();
+
+    made[0].onend?.();
+    await new Promise((r) => setTimeout(r, 20));
+    made.at(-1)!.say([["and the rest", true]]);
+    flushSync();
+
+    expect(textarea().value).toBe("half a thought and the rest");
+  });
+
+  it("keeps accumulating while the reader types into a dictated prompt", async () => {
+    // Editing the field is not ending the utterance: the word being corrected
+    // is still being spoken. Only clearing the dictated text away is.
+    await render();
+    click(mic());
+    made[0].say([["send a message", true]]);
+    flushSync();
+
+    type("send a messages");
+    expect(made).toHaveLength(1);
+  });
+});
