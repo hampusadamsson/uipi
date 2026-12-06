@@ -87,6 +87,52 @@ describe("user message bubble", () => {
     expect(text).toContain("**not bold**");
     expect(text).toContain("and a second line");
   });
+
+  // The human turn is tinted, not recoloured: `bg-user` is a hue step off the
+  // neutral bubble it used to be, and its text stays `--user-foreground` (plain
+  // foreground in both themes) so a purple bubble never carries purple prose.
+  // Pinned as classes because that is what Tailwind applies — swapping either
+  // token for a colour a reader has to decode is the regression.
+  it("is tinted with the user token, not the neutral muted one", () => {
+    renderMessage(entry({ role: "user", text: "hi" }));
+
+    const bubble = host.querySelector<HTMLElement>(".bg-user");
+    expect(bubble, "no tinted user bubble").not.toBeNull();
+    expect(bubble!.className).toContain("text-user-foreground");
+    expect(bubble!.className).not.toContain("bg-muted");
+    expect(bubble!.textContent?.trim()).toBe("hi");
+  });
+
+  it("leaves assistant text untinted", () => {
+    renderMessage(entry({ role: "assistant", text: "hello" }));
+
+    expect(host.querySelector(".bg-user")).toBeNull();
+  });
+});
+
+describe("the transcript uses the width it has", () => {
+  // The reply used to be capped at 72ch while the prompt sat in a 85% bubble, so
+  // a desktop window rendered roughly two half-columns. The reply now takes the
+  // whole pane and the prompt sits a hair inside it: one column, with the side a
+  // turn came from still readable at a glance.
+  it("gives an assistant reply the full width, with no reading-column cap", () => {
+    renderMessage(entry({ role: "assistant", text: "hello" }));
+
+    const block = host.querySelector<HTMLElement>(".group");
+    expect(block, "no assistant block").not.toBeNull();
+    expect(block!.className).toContain("max-w-full");
+    // no `72ch` (or any other) narrower cap sneaking back in at a breakpoint
+    expect(block!.className).not.toMatch(/max-w-\[min\(\d+ch/);
+  });
+
+  it("insets the user bubble only slightly from that full width", () => {
+    renderMessage(entry({ role: "user", text: "hi" }));
+
+    const bubble = host.querySelector<HTMLElement>(".bg-user")!;
+    // 92% of a full-width reply: a visible step, not a second column
+    expect(bubble.className).toContain("max-w-[92%]");
+    expect(bubble.parentElement!.className).toContain("justify-end");
+  });
 });
 
 describe("statistics row", () => {

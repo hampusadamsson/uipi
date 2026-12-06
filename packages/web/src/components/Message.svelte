@@ -65,15 +65,24 @@
 <div class="my-1.5">
   {#if isUser}
     <div class="flex justify-end">
-      <!-- Quieter than a card: a plain right-aligned bubble, no ring, no shadow. -->
+      <!-- Quieter than a card: a plain right-aligned bubble, no ring, no shadow.
+           Tinted with the `user` token rather than `muted` so a human turn is
+           findable by scanning; the hue is a hint, not a colour scheme.
+           Width: the assistant reply uses the whole pane, so the human turn sits
+           a hair inside it — enough to see which side you are on, not enough to
+           turn the transcript into two columns. -->
       <div
-        class="max-w-[85%] rounded-2xl rounded-br-sm bg-muted px-3 py-2 text-chat whitespace-pre-wrap break-words"
+        class="max-w-[92%] rounded-2xl rounded-br-sm bg-user text-user-foreground px-3 py-2 text-chat whitespace-pre-wrap break-words"
       >
         {entry.text}
       </div>
     </div>
   {:else if isAssistant || entry.toolCalls.length > 0}
-    <div class="group max-w-full md:max-w-[min(72ch,100%)]">
+    <!-- The full pane, not a reading column: at 72ch the transcript used barely
+         half of a desktop window and the reply read as a narrow strip beside the
+         prompt. Prose still wraps on its own words, so nothing is lost by letting
+         it use the width the window actually has. -->
+    <div class="group max-w-full">
       {#if entry.error}
         <!-- The turn produced nothing: pi reports why out of band (auto-retry
              already exhausted). Without this row the prompt and its answer both

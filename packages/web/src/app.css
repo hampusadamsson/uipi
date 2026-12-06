@@ -58,6 +58,15 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  /*
+   * What the reader typed. One step of hue is the whole point: the transcript is
+   * mostly the agent's voice, so the human turn gets a tint just strong enough to
+   * find by scanning, and not one step more. Kept as a token pair so light and
+   * dark move together, and so the text on it stays plain `--foreground` — a
+   * purple bubble carrying purple text would read as a link.
+   */
+  --user: oklch(0.95 0.045 300);
+  --user-foreground: oklch(0.145 0 0);
 }
 
 .dark {
@@ -100,6 +109,14 @@
   --sidebar-accent-foreground: oklch(0.94 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.439 0 0);
+  /*
+   * The dark counterpart is a lift, not a tint: against a near-black canvas a
+   * filled bubble reads by being *lighter*, so this sits above `--muted` with the
+   * same faint hue. Lightness is what does the work; the chroma only decides
+   * which direction it leans.
+   */
+  --user: oklch(0.34 0.055 300);
+  --user-foreground: oklch(0.94 0 0);
 }
 
 @theme inline {
@@ -144,6 +161,8 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-user: var(--user);
+  --color-user-foreground: var(--user-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
