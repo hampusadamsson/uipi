@@ -33,6 +33,13 @@ export function createServer(opts: ServerOptions, service: SessionService) {
     }
     fs.readFile(resolved, (err, data) => {
       if (err) {
+        // A missing path that looks like a file is a real 404, not a route: an
+        // SPA fallback here would answer a typo'd manifest or icon with 200
+        // text/html, which is exactly how a broken PWA looks like it works.
+        if (path.extname(pathname) !== "") {
+          res.writeHead(404, { "content-type": "text/plain" }).end("not found");
+          return;
+        }
         // SPA fallback
         fs.readFile(path.join(staticDir, "index.html"), (e2, index) => {
           if (e2) {
@@ -49,11 +56,19 @@ export function createServer(opts: ServerOptions, service: SessionService) {
         ".js": "text/javascript",
         ".css": "text/css",
         ".json": "application/json",
+        // browsers will not accept the manifest as application/json
+        ".webmanifest": "application/manifest+json",
         ".svg": "image/svg+xml",
         ".png": "image/png",
         ".woff2": "font/woff2",
       };
-      res.writeHead(200, { "content-type": mime[ext] ?? "application/octet-stream" }).end(data);
+      const headers: Record<string, string> = {
+        "content-type": mime[ext] ?? "application/octet-stream",
+      };
+      // The manifest must be re-read after a deploy or Chrome keeps serving the
+      // stale one from its own cache.
+      if (ext === ".webmanifest") headers["cache-control"] = "must-revalidate";
+      res.writeHead(200, headers).end(data);
     });
   });
 
