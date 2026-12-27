@@ -251,7 +251,7 @@ describe("pullSource", () => {
 
   it("does not move when already up to date", async () => {
     const { work } = makePair();
-    const { moved, source } = await pullSource(await resolveUpdate(work));
+    const { moved } = await pullSource(await resolveUpdate(work));
     expect(moved).toBe(false);
     expect(source.error).toBeNull();
   });
@@ -268,7 +268,7 @@ describe("pullSource", () => {
     git(other, "commit", "-am", "roles");
     git(other, "push", "origin", "home");
 
-    const { moved, source } = await pullSource(await resolveUpdate(work));
+    const { moved } = await pullSource(await resolveUpdate(work));
     expect(source.error).toBeNull();
     expect(moved).toBe(true);
     // and the untracked file survived the pull
@@ -286,7 +286,7 @@ describe("pullSource", () => {
     git(other, "commit", "-am", "roles");
     git(other, "push", "origin", "home");
 
-    const { moved, source } = await pullSource(await resolveUpdate(work));
+    const { moved } = await pullSource(await resolveUpdate(work));
     expect(moved).toBe(true);
     // the local edit is overwritten by the remote commit, never rewritten with
     // conflict markers
