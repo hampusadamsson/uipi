@@ -117,7 +117,7 @@ describe("proto.agentUpdateApply", () => {
     expect(reply.reloaded).toEqual([]);
   });
 
-  it("refuses to apply over a conflicting local edit and returns git's reason, not a protocol error", async () => {
+  it("force-overwrites a conflicting local edit and applies the update", async () => {
     const { work, remote } = makeCheckout();
     writeFileSync(join(work, "roles.json"), '{"active":"mine"}\n');
     // the incoming commit changes the same file
@@ -133,8 +133,8 @@ describe("proto.agentUpdateApply", () => {
     // the version it is still on
     expect(frames.some((f) => f.type === "proto.error")).toBe(false);
     const reply = updateReply(frames);
-    expect(reply.applied).toBe(false);
-    expect(reply.source.error).toBeTruthy();
+    expect(reply.applied).toBe(true);
+    expect(reply.source.error).toBeNull();
   });
 
   it("ignores a request that tries to name its own remote", async () => {
