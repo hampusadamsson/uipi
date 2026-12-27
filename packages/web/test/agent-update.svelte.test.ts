@@ -140,11 +140,11 @@ describe("applying an update", () => {
 });
 
 describe("states the card must not misrepresent", () => {
-  it("marks a dirty checkout and explains why updating is refused", () => {
+  it("marks a dirty checkout and explains that updating will force-overwrite it", () => {
     ui.agentSource = source({ behind: 0, dirty: true });
     render();
     expect(host.textContent).toContain("local changes");
-    expect(host.textContent).toContain("would discard them");
+    expect(host.textContent).toContain("force-overwrite");
   });
 
   it("shows the unreachable-remote error beside the commit it is still on", () => {
