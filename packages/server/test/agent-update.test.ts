@@ -286,7 +286,7 @@ describe("pullSource", () => {
     git(other, "commit", "-am", "roles");
     git(other, "push", "origin", "home");
 
-    const { moved, source } = await pullSource(await resolveUpdate(work));
+    const { moved } = await pullSource(await resolveUpdate(work));
     expect(moved).toBe(true);
     // the local edit is overwritten by the remote commit, never rewritten with
     // conflict markers
