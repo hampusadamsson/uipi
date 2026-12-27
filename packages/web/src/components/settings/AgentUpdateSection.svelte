@@ -150,8 +150,8 @@
       </div>
       {#if source.dirty}
         <p class="text-muted-foreground">
-          This checkout has uncommitted changes. Updating will force-overwrite
-          them with the remote config.
+          This checkout has uncommitted changes. Updating will force-overwrite them with the remote
+          config.
         </p>
       {/if}
       {#if source.error}
