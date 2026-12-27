@@ -52,7 +52,7 @@ export interface AgentConfigSource {
   remoteCommit: string | null;
   /** how many commits HEAD is behind the remote; null when not comparable */
   behind: number | null;
-  /** local modifications that an update would have to deal with */
+  /** local modifications that an update will force-overwrite */
   dirty: boolean;
   /** the last thing that went wrong talking to git, for the UI to show */
   error: string | null;
@@ -192,8 +192,9 @@ export type C2S =
   /**
    * Pull the agent config from its remote and make live sessions pick it up.
    *
-   * Only ever `git pull` inside the configured agent dir — the remote and branch
-   * are the deployment's, never the request's. Answers with the resulting
+   * Only ever `git fetch` + `reset --hard` inside the configured agent dir — the remote and branch
+   * are the deployment's, never the request's. Force-overwrites tracked local
+   * changes; untracked files are left alone. Answers with the resulting
    * {@link AgentConfigSource} plus which sessions took the new config.
    */
   | { type: "proto.agentUpdateApply" }

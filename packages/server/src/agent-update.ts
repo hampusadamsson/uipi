@@ -12,9 +12,10 @@
 //     `--upload-pack=...` is an argument, not a command; nothing is interpolated
 //     into a string that a shell later parses.
 //
-// Destructive operations are cautious: the pull is `--ff-only` because the config
-// repo is a mirror of the source, never a place to merge, and a pull that would
-// overwrite a local edit is left to git to refuse (its message names the file).
+// Destructive operations are deliberate: the pull force-overwrites tracked
+// local changes (`reset --hard`), because the update is the user's explicit
+// choice and the config repo is a mirror of the source, never a place to merge.
+// It never writes conflict markers into the config files.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -223,12 +224,10 @@ export async function describeSource(
 /**
  * Pull the config and report the resulting state.
  *
- * The pull is attempted even when the checkout has tracked modifications, and
- * git decides: a fast-forward that does not touch the modified files succeeds,
- * and one that would overwrite them is aborted with a message naming them.
- * Refusing up front on *any* local change would be wrong here — the agent dir is
- * pi's live state directory too, so it is usually dirty, and an update almost
- * always still applies cleanly.
+ * The pull force-overwrites tracked local changes (`git reset --hard`), because
+ * the update is the user's explicit choice and the config repo is a mirror of
+ * the source, never a place to merge. Untracked files are left alone. The
+ * checkout is never rewritten with conflict markers.
  *
  * Returns the post-pull description plus whether HEAD moved, which is what
  * decides whether live sessions need a reload.
@@ -242,12 +241,12 @@ export async function pullSource(
   try {
     // Deliberately not `git pull`: modern git runs an implicit autostash, and a
     // conflicting local edit comes back as conflict markers written *into the
-    // config file* with a zero exit status. Fetch + `merge --ff-only` instead:
-    // it refuses outright, leaves the file alone, and exits non-zero, so the
-    // user's config is never silently rewritten with markers.
+    // config file* with a zero exit status. Fetch + `reset --hard` instead:
+    // it force-overwrites tracked local changes, leaves untracked files alone,
+    // and never writes conflict markers into the config files.
     const sha = await fetchCommit(resolved);
     if (!sha) throw new Error("could not resolve the remote branch");
-    await git(resolved.agentDir, ["merge", "--ff-only", sha], 180_000);
+    await git(resolved.agentDir, ["reset", "--hard", sha], 180_000);
   } catch (e) {
     return {
       source: { ...before, error: e instanceof Error ? e.message : String(e) },

@@ -275,7 +275,7 @@ describe("pullSource", () => {
     expect(existsSync(join(work, "recent-dirs.json"))).toBe(true);
   });
 
-  it("lets git refuse when the pull would overwrite a local edit, and reports its reason", async () => {
+  it("force-overwrites a local edit when the pull would overwrite it", async () => {
     const { work, remote } = makePair();
     // edit a tracked file that the incoming commit also changes
     writeFileSync(join(work, "roles.json"), '{"active":"mine"}\n');
@@ -287,12 +287,11 @@ describe("pullSource", () => {
     git(other, "push", "origin", "home");
 
     const { moved, source } = await pullSource(await resolveUpdate(work));
-    expect(moved).toBe(false);
-    // git's own message, naming what it would have overwritten
-    expect(source.error).toMatch(/roles\.json/);
-    // and the local edit is untouched — never rewritten with conflict markers,
-    // which is what `git pull`'s implicit autostash would have done
-    expect(readFileSync(join(work, "roles.json"), "utf8")).toContain("mine");
+    expect(moved).toBe(true);
+    // the local edit is overwritten by the remote commit, never rewritten with
+    // conflict markers
+    expect(readFileSync(join(work, "roles.json"), "utf8")).toContain("theirs");
+    expect(readFileSync(join(work, "roles.json"), "utf8")).not.toContain("mine");
     expect(readFileSync(join(work, "roles.json"), "utf8")).not.toContain("<<<<<<<");
   });
 });

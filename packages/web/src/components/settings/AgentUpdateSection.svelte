@@ -144,14 +144,13 @@
         {/if}
         {#if source.dirty}
           <Badge variant="destructive" class="text-[10px] font-normal shrink-0">
-            local changes
+            local changes — will be overwritten
           </Badge>
         {/if}
       </div>
       {#if source.dirty}
         <p class="text-muted-foreground">
-          This checkout has uncommitted changes, so an update is refused — it would discard them.
-          Commit or discard them in the checkout first.
+          This checkout has uncommitted changes. Updating will force-overwrite them with the remote config.
         </p>
       {/if}
       {#if source.error}
