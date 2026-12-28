@@ -126,7 +126,24 @@ export interface ScheduleInput {
 
 export type C2S =
   | { type: "proto.listSessions" }
-  | { type: "proto.newSession"; cwd: string; agentDir?: string }
+  | {
+      type: "proto.newSession";
+      cwd: string;
+      agentDir?: string;
+      /**
+       * What the landing picked before any session existed. The server applies
+       * these to the fresh session before it answers `proto.attached`, so the
+       * first prompt already runs under them.
+       *
+       *  - `role`: omitted = pi's own default (roles.json `active`), `null` =
+       *    explicitly roleless, a string = that role.
+       *  - `model` / `thinkingLevel`: applied after the role (a role is a
+       *    preset that sets both), so an explicit pick wins over the preset.
+       */
+      role?: string | null;
+      model?: { provider: string; modelId: string };
+      thinkingLevel?: string;
+    }
   | {
       type: "proto.attach";
       sessionId: string;

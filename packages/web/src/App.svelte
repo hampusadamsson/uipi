@@ -221,6 +221,18 @@
           </div>
         {/if}
       </div>
+      <!-- The landing picks what the first prompt will run under, before any
+           session exists. Same three pickers as the session header, reading
+           and writing the draft's own values (ui.draftRole/draftModel/
+           draftThinking), so the controls cannot drift between the two views. -->
+      <div
+        class="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain border-t border-border px-3 pt-2 lg:gap-1.5"
+        aria-label="New session controls"
+      >
+        <RolePicker sessionId={null} />
+        <ThinkingPicker sessionId={null} />
+        <ModelPicker sessionId={null} />
+      </div>
       <InputBox sessionId={null} />
     </div>
   {/if}

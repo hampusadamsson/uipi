@@ -6,13 +6,25 @@
   import TagIcon from "@lucide/svelte/icons/tag";
   import CheckIcon from "@lucide/svelte/icons/check";
 
-  let { sessionId }: { sessionId: string } = $props();
+  /**
+   * The session whose role this switches, or `null` for the landing's draft.
+   *
+   * A draft has no live session, so the names come from `roles.json` (the
+   * server's sessionless `proto.roleNames` path) and a pick is remembered on
+   * `ui.draftRole` until the first prompt creates the session. `reload` is
+   * offered only for a real session: there is no agent command to run yet.
+   */
+  let { sessionId }: { sessionId: string | null } = $props();
+  const draft = $derived(sessionId === null);
   let open = $state(false);
   let names = $state<string[]>([]);
   let loading = $state(false);
 
-  const cur = $derived(ui.roleOf(sessionId));
-  const items = $derived(rolePickerItems(names, cur));
+  const cur = $derived(ui.roleChoiceOf(sessionId));
+  // the chip says "default" on an unpicked landing: pi's own role (roles.json
+  // `active`) is what will apply, so naming a role here would be a lie
+  const label = $derived(cur === undefined ? "default" : (cur ?? "none"));
+  const items = $derived(rolePickerItems(names, cur, !draft));
 
   // Ask on every open: the names come from the `/role` command's own argument
   // completions, so a hand-edited roles.json must not be cached in the client.
@@ -21,7 +33,7 @@
     let cancelled = false;
     names = []; // don't show a stale name the extension no longer offers
     loading = true;
-    ui.roleNames(sessionId)
+    ui.roleNames(sessionId ?? undefined)
       .then((list) => {
         if (!cancelled) names = list;
       })
@@ -37,6 +49,12 @@
   });
 
   function apply(role: string | null, reload = false) {
+    if (sessionId === null) {
+      // the landing: nothing exists to command yet, so remember the choice
+      ui.draftRole = role;
+      open = false;
+      return;
+    }
     ui.cmd({ type: "proto.setRole", sessionId, role, ...(reload ? { reload: true } : {}) });
     open = false;
     // the sidebar badge reads SessionSummary.role (server-side JSONL replay), so
@@ -50,7 +68,7 @@
   }
 </script>
 
-{#if cur}
+{#if cur || draft}
   <Picker bind:open title="Role" description="a preset, not a lock">
     {#snippet trigger(props)}
       <Button
@@ -58,10 +76,10 @@
         variant="outline"
         size="sm"
         class="text-xs font-normal shrink-0 max-lg:min-h-9"
-        aria-label="Role: {cur}"
+        aria-label="Role: {label}"
       >
         <TagIcon class="size-3.5" />
-        <span class="max-w-24 truncate sm:max-w-none">{cur}</span>
+        <span class="max-w-24 truncate sm:max-w-none">{label}</span>
       </Button>
     {/snippet}
 

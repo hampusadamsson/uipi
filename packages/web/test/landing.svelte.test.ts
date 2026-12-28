@@ -82,6 +82,11 @@ beforeEach(() => {
   ui.recentDirs = [];
   ui.defaults = { cwd: "/defaults/project", agentDir: "/defaults/agent" };
   ui.attached.clear();
+  ui.draftCwd = null;
+  ui.draftRole = undefined;
+  ui.draftModel = null;
+  ui.draftThinking = null;
+  ui.models = [];
   ui.runState.clear();
   history.replaceState(null, "", "/");
   ui.page = "sessions";
@@ -275,5 +280,132 @@ describe("startDraft", () => {
 
     await expect(ui.startDraft("hi")).rejects.toThrow(/no session/);
     expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it("carries the landing's role/model/thinking picks on the create", async () => {
+    const created = vi.spyOn(ui.client, "newSession").mockImplementation(async () => {
+      (ui.client as unknown as { activeId: string | null }).activeId = "new-1";
+    });
+    vi.spyOn(ui.client, "sendPrompt").mockImplementation(() => {});
+    ui.draftRole = "architect";
+    ui.draftModel = { provider: "bifrost", modelId: "opencode-go/glm-5.3" };
+    ui.draftThinking = "high";
+
+    await ui.startDraft("hi");
+
+    expect(created).toHaveBeenCalledWith("/defaults/project", "/defaults/agent", {
+      role: "architect",
+      model: { provider: "bifrost", modelId: "opencode-go/glm-5.3" },
+      thinkingLevel: "high",
+    });
+    // one landing, one session: the picks do not leak into the next landing
+    expect(ui.draftRole).toBeUndefined();
+    expect(ui.draftModel).toBeNull();
+    expect(ui.draftThinking).toBeNull();
+  });
+
+  it("carries an explicit (none) role as role: null", async () => {
+    const created = vi.spyOn(ui.client, "newSession").mockImplementation(async () => {
+      (ui.client as unknown as { activeId: string | null }).activeId = "new-1";
+    });
+    vi.spyOn(ui.client, "sendPrompt").mockImplementation(() => {});
+    ui.draftRole = null;
+
+    await ui.startDraft("hi");
+
+    expect(created).toHaveBeenCalledWith("/defaults/project", "/defaults/agent", {
+      role: null,
+    });
+  });
+});
+
+describe("the landing offers the session pickers before any session exists", () => {
+  it("renders role, thinking and model pickers on the empty landing", () => {
+    render();
+
+    const controls = host.querySelector('[aria-label="New session controls"]');
+    expect(controls, "no landing picker strip").not.toBeNull();
+    expect(controls!.querySelector('[aria-label="Role: default"]')).not.toBeNull();
+    expect(controls!.querySelector('[aria-label^="Thinking level"]')).not.toBeNull();
+    expect(controls!.textContent).toContain("model");
+  });
+
+  it("picking a model on the landing records it on the draft, not a session", () => {
+    ui.models = [
+      {
+        provider: "bifrost",
+        modelId: "opencode-go/glm-5.3",
+        displayName: "Glm 5.3",
+        reasoning: true,
+        contextWindow: 1000,
+      },
+    ] as never;
+    render();
+
+    const modelButton = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => (b.textContent ?? "").trim() === "model",
+    );
+    expect(modelButton, "no model picker trigger").toBeDefined();
+    modelButton!.click();
+    flushSync();
+
+    const item = document.querySelector<HTMLElement>('[data-slot="command-item"]');
+    expect(item, "no model row in the picker").not.toBeNull();
+    item!.click();
+    flushSync();
+
+    expect(ui.draftModel).toEqual({ provider: "bifrost", modelId: "opencode-go/glm-5.3" });
+    // the chip now names the pick, and no session was created by the click
+    expect(host.textContent).toContain("opencode-go/glm-5.3");
+    expect(ui.attached.size).toBe(0);
+  });
+
+  it("picking a thinking level on the landing records it on the draft", () => {
+    render();
+
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label^="Thinking level"]');
+    expect(trigger, "no thinking picker").not.toBeNull();
+    trigger!.click();
+    flushSync();
+
+    const high = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => (b.textContent ?? "").trim() === "high",
+    );
+    expect(high, "no high level row").toBeDefined();
+    high!.click();
+    flushSync();
+
+    expect(ui.draftThinking).toBe("high");
+  });
+
+  it("picking a role on the landing asks for names without a session and records it", async () => {
+    // the landing has no session to ask, so the names must come from the
+    // sessionless `proto.roleNames` path
+    const asked: (string | undefined)[] = [];
+    vi.spyOn(ui, "roleNames").mockImplementation(async (id?: string) => {
+      asked.push(id);
+      return ["work", "architect"];
+    });
+    render();
+
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Role: default"]');
+    expect(trigger, "no role picker on the landing").not.toBeNull();
+    trigger!.click();
+    flushSync();
+    await settle();
+
+    expect(asked).toEqual([undefined]);
+    // a draft has no session to reload roles.json in
+    expect(document.body.textContent).not.toContain("reload roles.json");
+
+    const architect = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => (b.textContent ?? "").trim() === "architect",
+    );
+    expect(architect, "no architect row").toBeDefined();
+    architect!.click();
+    flushSync();
+
+    expect(ui.draftRole).toBe("architect");
+    expect(host.querySelector('[aria-label="Role: architect"]')).not.toBeNull();
   });
 });

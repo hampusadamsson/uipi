@@ -115,8 +115,20 @@ export type RolePickerItem =
  * extension's reserved words, so anything here is a real role name. Duplicates
  * are dropped defensively; order is the extension's (roles.json order), which is
  * the order the TUI shows them in.
+ *
+ * `current` is tri-state: a name, `null` for "roleless", or `undefined` for
+ * "nothing chosen yet" — the landing before a pick, where pi's own default is
+ * what will apply. `undefined` ticks no row, because none of them is the truth.
+ *
+ * `reload` adds the "re-read roles.json" row. A draft (the landing) has no
+ * session to reload into, so it passes `false` and gets only the roles plus
+ * `(none)`.
  */
-export function rolePickerItems(names: string[], current: string | null): RolePickerItem[] {
+export function rolePickerItems(
+  names: string[],
+  current: string | null | undefined,
+  reload = true,
+): RolePickerItem[] {
   const items: RolePickerItem[] = [];
   const seen: string[] = [];
   for (const name of names) {
@@ -125,12 +137,14 @@ export function rolePickerItems(names: string[], current: string | null): RolePi
     items.push({ kind: "role", label: name, role: name, current: name === current });
   }
   items.push({ kind: "none", label: "(none)", role: null, current: current === null });
-  items.push({
-    kind: "reload",
-    label: `reload roles.json, keep “${current ?? "none"}”`,
-    role: current,
-    current: false,
-  });
+  if (reload) {
+    items.push({
+      kind: "reload",
+      label: `reload roles.json, keep “${current ?? "none"}”`,
+      role: current ?? null,
+      current: false,
+    });
+  }
   return items;
 }
 
@@ -179,6 +193,20 @@ export class UiState {
    * the default.
    */
   draftCwd = $state<string | null>(null);
+  /**
+   * What the landing picked before any session existed: the role, model and
+   * thinking level the coming session will be created with.
+   *
+   * Held here, beside {@link draftCwd}, for the same reason: the pickers and
+   * `startDraft` must agree about what the first prompt will run under, and
+   * nothing may appear in a session list before the session exists. `role` is
+   * tri-state — `undefined` leaves pi's own default (roles.json `active`) alone,
+   * `null` asks for roleless, a string names a role. All three are cleared once
+   * the session is created, so the next landing starts from the defaults again.
+   */
+  draftRole = $state<string | null | undefined>(undefined);
+  draftModel = $state<{ provider: string; modelId: string } | null>(null);
+  draftThinking = $state<string | null>(null);
   attached = new SvelteMap<string, AttachedSession>();
   runState = new SvelteMap<string, RunState>();
   liveEvents = new SvelteMap<string, unknown[]>();
@@ -242,7 +270,8 @@ export class UiState {
 
   /** Optimistic model echo, else the attached model. */
   modelOf(sessionId: string | null): { provider: string; modelId: string } | null | undefined {
-    if (!sessionId) return undefined;
+    // the draft has no session yet: its picker reads the landing's choice
+    if (!sessionId) return this.draftModel ?? undefined;
     return (
       this.pendingModel.get(sessionId) ??
       (this.attached.get(sessionId)?.model as { provider: string; modelId: string } | null) ??
@@ -258,15 +287,31 @@ export class UiState {
    * the model supports and the echoed value can be wrong.
    */
   thinkingLevelOf(sessionId: string | null): string | null | undefined {
-    if (!sessionId) return undefined;
+    // the draft's picker reads the landing's choice, never a session's level
+    if (!sessionId) return this.draftThinking ?? undefined;
     return this.pendingThinking.get(sessionId) ?? this.attached.get(sessionId)?.thinkingLevel;
   }
 
   /** Active role of an attached session, or null when roleless. */
   roleOf(sessionId: string | null): string | null {
-    if (!sessionId) return null;
+    // the draft has no active role yet: `null` means "pi's default", which is
+    // what the picker shows as (none) until the landing names one
+    if (!sessionId) return this.draftRole ?? null;
     const role = this.attached.get(sessionId)?.role;
     return typeof role === "string" && role.trim() !== "" ? role : null;
+  }
+
+  /**
+   * The role a picker should mark and show — the trap `roleOf` cannot answer.
+   *
+   * `undefined` means "nothing chosen": the landing before a pick, where pi's
+   * own default (roles.json `active`) is what applies, so no row may be ticked
+   * and the chip must say the choice is still open. A session has an active
+   * answer by the time it is attached, so it never lands here as `undefined`.
+   */
+  roleChoiceOf(sessionId: string | null): string | null | undefined {
+    if (!sessionId) return this.draftRole;
+    return this.roleOf(sessionId);
   }
 
   /** The session's own name, or null when unnamed. */
@@ -397,8 +442,20 @@ export class UiState {
     return run;
   }
 
-  async newSession(cwd: string, agentDir?: string) {
-    await this.client.newSession(cwd, agentDir);
+  async newSession(
+    cwd: string,
+    agentDir?: string,
+    setup?: {
+      role?: string | null;
+      model?: { provider: string; modelId: string };
+      thinkingLevel?: string;
+    },
+  ) {
+    await this.client.newSession(
+      cwd,
+      agentDir,
+      ...(setup && Object.keys(setup).length > 0 ? [setup] : []),
+    );
     this.syncUrl();
   }
 
@@ -412,13 +469,32 @@ export class UiState {
    * one. The cwd is the server's default too, unless the reader arrived from a
    * session's `/new` (see {@link draftCwd}).
    *
+   * The role/model/thinking picked on the landing ride along with the create
+   * (see {@link draftRole} / {@link draftModel} / {@link draftThinking}), so the
+   * first prompt already runs under them rather than needing a second command
+   * after the session exists.
+   *
    * Rejects when the create is refused, so the composer can keep the prompt.
    */
   async startDraft(prompt: string): Promise<void> {
     const cwd = this.draftCwd ?? this.defaults?.cwd ?? "";
-    await this.newSession(cwd, this.defaults?.agentDir || undefined);
+    const setup = {
+      ...(this.draftRole !== undefined ? { role: this.draftRole } : {}),
+      ...(this.draftModel ? { model: this.draftModel } : {}),
+      ...(this.draftThinking ? { thinkingLevel: this.draftThinking } : {}),
+    };
+    // an untouched landing creates the session exactly as the server defaults
+    // would: no setup argument, so nothing changes for the common case
+    if (Object.keys(setup).length > 0) {
+      await this.newSession(cwd, this.defaults?.agentDir || undefined, setup);
+    } else {
+      await this.newSession(cwd, this.defaults?.agentDir || undefined);
+    }
     // one landing, one session: the next one starts from the default again
     this.draftCwd = null;
+    this.draftRole = undefined;
+    this.draftModel = null;
+    this.draftThinking = null;
     // the client's own id, not the mirror: the create just answered with it and
     // the mirror catches up on the next sync — reading the mirror here would
     // call a successful create "no session" for one tick

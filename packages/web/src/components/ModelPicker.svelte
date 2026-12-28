@@ -14,7 +14,12 @@
     sameModelRef,
   } from "$lib/models";
 
-  let { sessionId }: { sessionId: string } = $props();
+  /**
+   * The session whose model this picks, or `null` for the landing's draft: a
+   * draft has no session yet, so a pick is remembered on `ui.draftModel` and
+   * applied by the server when the first prompt creates the session.
+   */
+  let { sessionId }: { sessionId: string | null } = $props();
   let open = $state(false);
   let filter = $state("");
 
@@ -45,7 +50,12 @@
   });
 
   function pick(m: ModelInfo) {
-    ui.cmd({ type: "pi.setModel", sessionId, provider: m.provider, modelId: m.modelId });
+    if (sessionId === null) {
+      // the landing: nothing exists to command yet, so remember the choice
+      ui.draftModel = { provider: m.provider, modelId: m.modelId };
+    } else {
+      ui.cmd({ type: "pi.setModel", sessionId, provider: m.provider, modelId: m.modelId });
+    }
     open = false;
   }
 </script>
