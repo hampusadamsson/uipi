@@ -130,6 +130,10 @@ ENV UIPI_CWD=/workspace UIPI_AGENT_DIR=/home/uipi/.pi/agent
 # pi resolves its own agent dir from PI_CODING_AGENT_DIR, else ~/.pi/agent; pin it
 # so pi subprocesses use the same dir as uipi regardless of HOME.
 ENV PI_CODING_AGENT_DIR=/home/uipi/.pi/agent
+# pi ships as a dependency of packages/server, so its bin lands in the workspace
+# .bin. Put it on PATH so `pi` resolves by name — subagents and any other
+# subprocess fall back to PATH lookup when no explicit piBin is configured.
+ENV PATH="/app/packages/server/node_modules/.bin:${PATH}"
 # @uipi/protocol is type-only for the server, so it is deliberately not shipped.
 COPY --from=build /app/packages/server/dist packages/server/dist
 COPY --from=build /app/packages/server/package.json packages/server/package.json
@@ -180,8 +184,7 @@ USER uipi
 # Bake the settings.json packages now: otherwise they install lazily on the first
 # session (slow, network-dependent). Runs as uipi so ~/.npm and the agent dir are
 # populated with the right ownership.
-RUN PATH="/app/packages/server/node_modules/.bin:$PATH" \
-    PI_CODING_AGENT_DIR=/home/uipi/.pi/agent \
+RUN PI_CODING_AGENT_DIR=/home/uipi/.pi/agent \
     HOME=/home/uipi \
     pi update --extensions
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
