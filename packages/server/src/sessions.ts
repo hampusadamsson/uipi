@@ -969,6 +969,12 @@ export class SessionService {
     for (const live of this.live.values()) {
       const file = live.sessionFile;
       if (!file || infos.has(file) || existsSync(file)) continue;
+      // A session file path identifies a row. Two live sessions can share one (a
+      // live session whose file was deleted from disk, then a second live session
+      // created on the same path), which would emit two rows with one key —
+      // unrenderable for a keyed each. The first live owner keeps the row; a later
+      // one is dropped rather than crashing the sidebar.
+      if (out.some((row) => row.sessionFile === file)) continue;
       out.push({
         sessionId: live.id,
         sessionFile: file,
