@@ -122,6 +122,25 @@ RUN apt-get update \
   && apt-get update \
   && apt-get install -y --no-install-recommends gh \
   && rm -rf /var/lib/apt/lists/*
+# kubectl + helm: the cluster clients the `kubectl`/`homeserver-deploy` skills drive.
+# Binaries only -- no credential is baked in: a kubeconfig comes from the volume
+# (see charts/uipi). Pinned, and checksum-verified, so builds stay reproducible.
+ARG KUBECTL_VERSION=v1.38.0
+ARG HELM_VERSION=v4.3.3
+RUN set -eux \
+  && arch="$(dpkg --print-architecture)" \
+  && curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl" \
+  && curl -fsSLo /tmp/kubectl.sha256 "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl.sha256" \
+  && echo "$(cat /tmp/kubectl.sha256)  /usr/local/bin/kubectl" | sha256sum -c - \
+  && chmod 755 /usr/local/bin/kubectl \
+  && cd /tmp \
+  && curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz" \
+  && curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz.sha256sum" \
+  && sha256sum -c "helm-${HELM_VERSION}-linux-${arch}.tar.gz.sha256sum" \
+  && tar -xzf "helm-${HELM_VERSION}-linux-${arch}.tar.gz" -C /tmp "linux-${arch}/helm" \
+  && install -m 755 "/tmp/linux-${arch}/helm" /usr/local/bin/helm \
+  && rm -rf /tmp/kubectl.sha256 /tmp/helm-*.tar.gz /tmp/helm-*.sha256sum "/tmp/linux-${arch}" \
+  && kubectl version --client && helm version
 WORKDIR /app
 ENV NODE_ENV=production UIPI_PORT=8787 UIPI_HOST=0.0.0.0
 # New-session defaults (cwd for new sessions, pi's config dir); both are
