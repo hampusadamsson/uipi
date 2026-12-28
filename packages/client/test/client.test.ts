@@ -123,6 +123,8 @@ class FakeServer {
 
   /** every proto.detach the client sent, in order */
   detached: string[] = [];
+  /** every proto.newSession the client sent, in order */
+  newSessionFrames: Record<string, unknown>[] = [];
   /** how many sessions the client asked to create (a detach must not add one) */
   newSessions = 0;
 
@@ -298,7 +300,10 @@ class FakeServer {
       case "proto.newSession":
       case "proto.openSession":
       case "proto.attach":
-        if (msg.type === "proto.newSession") this.newSessions++;
+        if (msg.type === "proto.newSession") {
+          this.newSessions++;
+          this.newSessionFrames.push(msg);
+        }
         // stand-ins for a restarted server: the session is gone, and its file
         // is gone with it, so neither re-attach nor re-open can succeed
         if (msg.type === "proto.attach" && this.failAttach) {
@@ -568,6 +573,27 @@ describe("UipiClient headless", () => {
     expect(client.active?.cwd).toBe("/proj");
     expect(client.active?.messages).toHaveLength(1);
     expect(client.effectiveModel("sess-1")).toEqual({ provider: "p", modelId: "m" });
+  });
+
+  it("carries the landing's role/model/thinking picks on the create", async () => {
+    await client.newSession("/proj", "/agent", {
+      role: "architect",
+      model: { provider: "bifrost", modelId: "opencode-go/glm-5.3" },
+      thinkingLevel: "high",
+    });
+
+    const frame = server.newSessionFrames.at(-1)!;
+    expect(frame.role).toBe("architect");
+    expect(frame.model).toEqual({ provider: "bifrost", modelId: "opencode-go/glm-5.3" });
+    expect(frame.thinkingLevel).toBe("high");
+  });
+
+  it("carries an explicit 'roleless' pick as role: null, and omits unset picks", async () => {
+    await client.newSession("/proj", undefined, { role: null });
+    const frame = server.newSessionFrames.at(-1)!;
+    expect(frame).toHaveProperty("role", null);
+    expect(frame).not.toHaveProperty("model");
+    expect(frame).not.toHaveProperty("thinkingLevel");
   });
 
   it("drives run state from the pi event stream: thinking → streaming → idle", async () => {

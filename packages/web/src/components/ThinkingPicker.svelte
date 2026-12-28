@@ -6,7 +6,11 @@
   import CheckIcon from "@lucide/svelte/icons/check";
   import { sameModelRef } from "$lib/models";
 
-  let { sessionId }: { sessionId: string } = $props();
+  /**
+   * The session whose thinking level this picks, or `null` for the landing's
+   * draft: remembered on `ui.draftThinking` and applied when the session exists.
+   */
+  let { sessionId }: { sessionId: string | null } = $props();
   let open = $state(false);
 
   const cur = $derived(ui.thinkingLevelOf(sessionId) ?? "");
@@ -28,7 +32,12 @@
   );
 
   function pick(level: string) {
-    ui.cmd({ type: "pi.setThinkingLevel", sessionId, level });
+    if (sessionId === null) {
+      // the landing: nothing exists to command yet, so remember the choice
+      ui.draftThinking = level;
+    } else {
+      ui.cmd({ type: "pi.setThinkingLevel", sessionId, level });
+    }
     open = false;
   }
 </script>

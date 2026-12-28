@@ -192,6 +192,17 @@ describe("role picker data", () => {
     expect(rolePickerItems([], null).map((i) => i.kind)).toEqual(["none", "reload"]);
   });
 
+  it("an unpicked draft ticks nothing: pi's default role is not one of the rows", () => {
+    // `undefined` = the landing before a pick. Ticking (none) would claim
+    // "roleless", which is a different promise than "leave pi's default alone".
+    const items = rolePickerItems(["work", "architect"], undefined);
+    expect(items.filter((i) => i.current)).toEqual([]);
+  });
+
+  it("a draft has no reload row: there is no session to run /role reload in", () => {
+    expect(rolePickerItems(["work"], null, false).map((i) => i.kind)).toEqual(["role", "none"]);
+  });
+
   it("blank and duplicate names are dropped defensively", () => {
     expect(rolePickerItems(["work", "", "work"], null).map((i) => i.label)).toEqual([
       "work",

@@ -267,7 +267,7 @@ export class SessionService {
         break;
       }
       case "proto.newSession": {
-        await this.newSession(msg.cwd, msg.agentDir, reply, _sub);
+        await this.newSession(msg, reply, _sub);
         break;
       }
       case "proto.openSession": {
@@ -338,7 +338,16 @@ export class SessionService {
         // explanation. Cache the last answer and serve it, so the list survives
         // closing the last session.
         const first = [...this.live.values()][0];
-        if (first) this.knownModels = listSessionModels(first.session);
+        if (first) {
+          this.knownModels = listSessionModels(first.session);
+        } else if (this.knownModels.length === 0) {
+          // No session has ever materialized in this process, but the landing's
+          // model picker is shown *before* any session exists: build the catalog
+          // from the agent dir itself, on the same `models.json` +
+          // `models-store.json` pi would read, so the first prompt can pick a
+          // model rather than face an empty list.
+          this.knownModels = await this.listConfiguredModels();
+        }
         reply({ type: "proto.models", models: this.knownModels });
         break;
       }
@@ -347,6 +356,36 @@ export class SessionService {
           type: "proto.error",
           message: `unknown message ${(msg as { type?: string }).type}`,
         });
+    }
+  }
+
+  /**
+   * The usable model catalog with no live session to ask.
+   *
+   * Only reached before the first session of this process (see
+   * `proto.listModels`): builds cwd-bound services for the default agent dir —
+   * the same `models.json` + `models-store.json` + extension providers a
+   * session would compose — and reads their available snapshot. Offline
+   * (`allowNetwork: false`), because a landing that blocks on a provider's
+   * network refresh is worse than a list of what the cache already knows.
+   *
+   * Any failure yields `[]`: the picker stays usable and a session's own attach
+   * refresh will fill it.
+   */
+  private async listConfiguredModels(): Promise<ModelInfo[]> {
+    try {
+      const services = await createAgentSessionServices({
+        cwd: this.defaultCwd(),
+        agentDir: this.defaultAgentDir(),
+      });
+      installModelDiscovery(
+        services.modelRuntime as unknown as DiscoveryRuntime,
+        this.defaults?.discovery,
+      );
+      await services.modelRuntime.refresh({ allowNetwork: false });
+      return listModelInfos(services.modelRuntime);
+    } catch {
+      return [];
     }
   }
 
@@ -759,15 +798,23 @@ export class SessionService {
   }
 
   private async newSession(
-    cwd: string,
-    agentDir: string | undefined,
+    msg: Extract<C2S, { type: "proto.newSession" }>,
     reply: Send,
     sub: Subscriber,
   ) {
     try {
       // an empty/blank/absent cwd means "the dir the server was started with"
-      const targetCwd = cwd?.trim() ? cwd : this.defaultCwd();
-      const live = await this.materialize(targetCwd, undefined, agentDir);
+      const targetCwd = msg.cwd?.trim() ? msg.cwd : this.defaultCwd();
+      const live = await this.materialize(targetCwd, undefined, msg.agentDir);
+      // The landing picked a role/model/thinking before any session existed:
+      // apply them now, before the attach snapshot is sent, so the first prompt
+      // runs under them and the header chips show the truth immediately.
+      //
+      // Failures are reported out-of-band (`sub.send`, no request id) on
+      // purpose: the correlated reply slot belongs to `proto.attached`, and a
+      // correlated `proto.error` here would read as a refused create to a
+      // client that in fact has a session.
+      await this.applyInitialSetup(live, msg, (m) => sub.send(m));
       // the manager resolves the cwd (relative input, trailing slashes, symlinks): persist
       // its answer, not the caller's raw value, or recents point at the wrong directory.
       this.pushRecentDir(live.cwd);
@@ -777,6 +824,63 @@ export class SessionService {
       await this.replySessions(reply);
     } catch (e) {
       reply({ type: "proto.error", message: String(e) });
+    }
+  }
+
+  /**
+   * Apply the landing's initial role / model / thinking picks to a fresh
+   * session.
+   *
+   * Order is deliberate: a role is a preset that sets both model and thinking
+   * level, so it goes first and the explicit picks layer on top. A pick that
+   * cannot be applied (unknown role, unknown model id, no API key) is reported
+   * as `proto.error` but never refuses the session: the user has already sent
+   * a prompt, and losing it would be worse than starting with pi's defaults.
+   */
+  private async applyInitialSetup(
+    live: LiveSession,
+    msg: Extract<C2S, { type: "proto.newSession" }>,
+    notify: Send,
+  ): Promise<void> {
+    // Without the roles extension `/role` is not a command: prompt() would hand
+    // the literal text to the model as the session's first message. Skip the
+    // pick instead — the worst case is pi's own default role, which is what an
+    // untouched landing would have had anyway.
+    if (msg.role !== undefined && isExtensionCommand(live.session, "role")) {
+      const prevOrigin = live.uiHost.setNotificationOrigin("setRole");
+      try {
+        await live.session.prompt(msg.role === null ? "/role none" : `/role ${msg.role}`);
+      } catch (e) {
+        notify({ type: "proto.error", message: String(e) });
+      } finally {
+        live.uiHost.setNotificationOrigin(prevOrigin);
+      }
+    }
+    if (msg.model) {
+      try {
+        const model = live.session.modelRuntime.getModel(msg.model.provider, msg.model.modelId);
+        if (!model) {
+          notify({
+            type: "proto.error",
+            message: `unknown model ${msg.model.provider}/${msg.model.modelId}`,
+          });
+        } else {
+          await live.session.setModel(model);
+        }
+      } catch (e) {
+        notify({ type: "proto.error", message: String(e) });
+      }
+    }
+    if (msg.thinkingLevel) {
+      if (!THINKING_LEVELS.has(msg.thinkingLevel)) {
+        notify({ type: "proto.error", message: `unknown thinking level ${msg.thinkingLevel}` });
+      } else {
+        try {
+          live.session.setThinkingLevel(msg.thinkingLevel as never);
+        } catch (e) {
+          notify({ type: "proto.error", message: String(e) });
+        }
+      }
     }
   }
 
@@ -1636,9 +1740,22 @@ function sessionModelRef(session: AgentSession) {
 }
 
 function listSessionModels(session: AgentSession): ModelInfo[] {
+  return listModelInfos(session.modelRuntime);
+}
+
+/**
+ * The available-model snapshot as wire `ModelInfo`s.
+ *
+ * Takes the runtime rather than a session: the landing's model picker asks
+ * before any session exists (`proto.listModels` with no live session), and the
+ * snapshot is the runtime's own property either way.
+ */
+function listModelInfos(modelRuntime: {
+  getAvailableSnapshot: () => readonly unknown[];
+}): ModelInfo[] {
   // Only models usable per pi config (auth-configured providers + scoped models),
   // mirroring terminal pi's model list — not the full registry.
-  const raw = session.modelRuntime.getAvailableSnapshot() as unknown as PiModel<never>[];
+  const raw = modelRuntime.getAvailableSnapshot() as PiModel<never>[];
   return raw.map((m) => ({
     provider: String(m.provider),
     modelId: String(m.id),

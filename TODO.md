@@ -251,6 +251,22 @@ untouched leaves no row, no file, and no session in the sidebar.
   subscription and keeps the sessions live in the server process — pi holds them
   while the browser is gone, and the sidebar still lists them. The URL becomes
   `/`, because the landing _is_ "nothing attached".
+- **The landing picks what the first prompt runs under.** The three session
+  pickers (role, thinking, model) sit on the landing itself, in a strip above
+  the composer, and read/write the draft's own values — `ui.draftRole` (tri-state:
+  unset = pi's `roles.json` default, `null` = roleless, a name), `ui.draftModel`,
+  `ui.draftThinking`. Nothing is commanded before a session exists: the picks
+  ride along on `proto.newSession` and the server applies them to the fresh
+  session _before_ `proto.attached` is written, so the first prompt already runs
+  under them and the header chips show the truth from the first frame. Order is
+  role → model → thinking, because a role is a preset that sets both. A pick
+  that cannot be applied (unknown model, bad level, no roles extension) is
+  reported but never refuses the session — the prompt must not be lost. A draft
+  has no `reload` row (nothing to run it in), and an unpicked role chip says
+  "default" rather than "(none)", because pi's own default is what will apply.
+  `proto.listModels` also answers with no live session now (composed from the
+  agent dir, offline): otherwise the landing's model picker was empty until a
+  session had been created once.
 - **A failed create keeps the words.** The composer empties on Send (the prompt
   is on its way, and a second click must not create a second session) and puts
   the text back if the create is refused, so a rejected session never eats what

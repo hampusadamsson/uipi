@@ -160,7 +160,10 @@ Server binds to 127.0.0.1 only (unless you set `UIPI_HOST`).
   the socket is up, then a composer. A session is recorded only once you send
   something — the first prompt creates it, in the server's default cwd — so
   visiting the page leaves no row behind. New (and `/new` inside a session)
-  goes back to that draft, which then remembers the session's own cwd.
+  goes back to that draft, which then remembers the session's own cwd. The
+  landing also carries the role / thinking / model pickers, so the first
+  message is sent under the right preset without opening a session to set it:
+  the picks ride along on the create and are applied before the chat appears.
 - Multi-session: sidebar list (pi session dirs per cwd), attach/re-attach,
   sessions live while browser is closed
 - Streaming chat with tool-call cards (collapsed, streamed bash output, diffs)

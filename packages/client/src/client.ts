@@ -435,11 +435,26 @@ export class UipiClient {
     return m.names ?? [];
   }
 
-  async newSession(cwd: string, agentDir?: string): Promise<void> {
+  /**
+   * What the landing chose before a session existed, applied by the server to
+   * the fresh session before it answers `proto.attached`.
+   */
+  async newSession(
+    cwd: string,
+    agentDir?: string,
+    setup?: {
+      role?: string | null;
+      model?: { provider: string; modelId: string };
+      thinkingLevel?: string;
+    },
+  ): Promise<void> {
     const m = await this.conn.request<AttachedMsg | { type: "proto.error"; message: string }>({
       type: "proto.newSession",
       cwd,
       agentDir,
+      ...(setup?.role !== undefined ? { role: setup.role } : {}),
+      ...(setup?.model ? { model: setup.model } : {}),
+      ...(setup?.thinkingLevel ? { thinkingLevel: setup.thinkingLevel } : {}),
     });
     // A refused create answers with `proto.error`; storing that as if it were an
     // attached session left a session keyed `undefined` behind and a caller that
