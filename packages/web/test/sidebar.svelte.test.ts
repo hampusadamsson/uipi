@@ -167,6 +167,23 @@ describe("sidebar session rows", () => {
     expect(ui.error).toContain("could not open session: server said no");
   });
 
+  // Two live sessions can share one `sessionFile` (a live session whose file was
+  // deleted from disk, plus a second live session created on that same path).
+  // Keying the `{#each}` on `sessionFile` alone made Svelte throw
+  // `each_key_duplicate`, which took the whole sidebar render down — the mobile
+  // drawer then opened to nothing, so the hamburger looked dead. The key must be
+  // a real per-row identity so both rows still render.
+  it("renders both rows when two sessions share a sessionFile", () => {
+    ui.sessions = [
+      summary({ sessionId: "dup1", sessionFile: "/tmp/shared.jsonl", displayName: "first twin" }),
+      summary({ sessionId: "dup2", sessionFile: "/tmp/shared.jsonl", displayName: "second twin" }),
+    ];
+    render();
+
+    expect(row("first twin")).toBeTruthy();
+    expect(row("second twin")).toBeTruthy();
+  });
+
   // Menu-closing behaviour is deliberately unchanged: a live click closes the
   // menu synchronously (today's code calls onAfterSelect without awaiting the
   // attach), an archived click closes it only after openSession succeeds.

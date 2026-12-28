@@ -168,4 +168,41 @@ describe("session list for opened vs. brand-new sessions", () => {
     expect(rows[0].live).toBe(true);
     expect(rows[0].cwd).toBe(projectCwd);
   });
+
+  it("emits one row per sessionFile even when two live sessions share one path", async () => {
+    // A live session whose file was deleted from disk (a scheduled run cleaning
+    // up, a manual rm) keeps its `sessionFile` path but no longer exists on disk,
+    // so it falls into the ghost fallback below. If a second live session lands on
+    // the same path, that fallback used to push both — two rows with one key.
+    // The sidebar keys its `{#each}` on `sessionFile`, and Svelte 5 throws
+    // `each_key_duplicate` on a repeated key, tearing down the whole sessions
+    // drawer. The list must therefore stay unique by `sessionFile`.
+    const projectCwd = tmp("uipi-list-shared-");
+    const svc = new SessionService(fakeRuntime().createRuntime);
+    const files: string[] = [];
+
+    for (let i = 0; i < 2; i++) {
+      const sent: S2C[] = [];
+      const sub: Subscriber = { send: (m) => sent.push(m) };
+      await svc.handle(
+        { type: "proto.newSession", cwd: projectCwd, agentDir },
+        (m) => sent.push(m),
+        sub,
+      );
+      const attached = sent.find((m) => m.type === "proto.attached") as
+        { sessionId: string; sessionFile: string | null } | undefined;
+      expect(attached?.sessionFile).toBeTruthy();
+      files.push(attached!.sessionFile!);
+    }
+
+    // Point both live sessions at one path: no file on disk, so both are ghosts.
+    const shared = files[0];
+    const lives = (svc as unknown as { live: Map<string, { sessionFile: string }> }).live;
+    for (const live of lives.values()) live.sessionFile = shared;
+    expect(existsSync(shared)).toBe(false);
+
+    const rows = (await list(svc)).filter((s) => s.sessionFile === shared);
+    expect(rows).toHaveLength(1);
+    expect(new Set(rows.map((s) => s.sessionFile)).size).toBe(rows.length);
+  });
 });

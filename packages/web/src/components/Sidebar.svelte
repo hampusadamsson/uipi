@@ -194,7 +194,12 @@
     />
   </div>
   <div class="flex-1 overflow-y-auto overscroll-contain p-1">
-    {#each visible as s (s.sessionFile)}
+    <!-- The key must be unique per row. `sessionFile` alone is not: the server can
+         report two live sessions sharing one path (both created on a file that was
+         deleted from disk), and a duplicate key in a keyed each throws
+         `each_key_duplicate`, which tears down this whole render — the sessions
+         drawer then opens to nothing. Paired with sessionId it is a real identity. -->
+    {#each visible as s (`${s.sessionFile}|${s.sessionId}`)}
       {@render sessionRow(s)}
     {:else}
       <div class="text-xs text-muted-foreground px-3 py-2">
