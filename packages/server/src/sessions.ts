@@ -50,26 +50,75 @@ export type DiscoveryRuntime = CatalogRefresher & {
   registerProvider?: (providerId: string, config: unknown) => void;
 };
 
+/** How long a background network refresh suppresses the next one, per process. */
+const REFRESH_THROTTLE_MS = 60_000;
+
 /**
- * Refresh every provider's model catalog over the network, best-effort.
+ * When this process last *started* a background network refresh (see
+ * {@link refreshModelCatalogInBackground}). One timestamp for the whole process,
+ * not per runtime: `materialize` builds a fresh runtime on every session create,
+ * so anything keyed on the runtime is a new key every time and would never
+ * throttle the `/v1/models` calls the window exists to suppress.
+ */
+let lastBackgroundRefreshAt = 0;
+
+/**
+ * The catalog this session can see right now, without waiting for the network.
  *
  * `createAgentSessionServices` builds the runtime with
  * `refresh({ allowNetwork: false })`, so a session inherits whatever catalog was
- * last written to disk by some other pi process. uipi never refreshed over the
- * network, so a provider's list could be days old: Bifrost served an id whose
- * upstream had since been renamed (a bare `qwen/qwen3.5-9b`, which it can no
- * longer route), and every request for it failed with "could not auto resolve a
- * provider for the request".
+ * last written to disk by some other pi process. Re-reading it here (still
+ * offline) means a session always sees at least what `models-store.json` knows,
+ * even when the online pass below has not landed yet or fails.
  *
- * Failure is not fatal: a provider's own `refreshModels` has a bounded budget and
- * falls back to its cached list, and pi collects per-provider errors in the
- * result instead of throwing. So an offline start degrades to the cache rather
- * than refusing to open a session — which is why the catch only warns.
+ * Failure is not fatal, which is why the catch only warns: pi collects
+ * per-provider errors in the result instead of throwing.
  */
 export async function refreshModelCatalog(runtime: CatalogRefresher | undefined): Promise<void> {
+  await refreshCatalog(runtime, { allowNetwork: false });
+}
+
+/**
+ * The online pass, awaited. Only tests (and {@link refreshModelCatalogInBackground})
+ * call this: session create must never wait on it, because the `/v1/models`
+ * endpoint takes longer than the per-provider timeout, so every awaited call
+ * pays the full abort — ~9 s before the first message appeared on the landing.
+ */
+export async function refreshModelCatalogOnce(runtime: CatalogRefresher | undefined): Promise<void> {
+  await refreshCatalog(runtime, { allowNetwork: true });
+}
+
+/**
+ * Kick off the online refresh without waiting for it, at most once per
+ * {@link REFRESH_THROTTLE_MS} per server process — regardless of how many
+ * runtimes are created, since a fresh one is built on every session create.
+ *
+ * Without the network pass a provider's list can be days old: Bifrost once
+ * served a bare `qwen/qwen3.5-9b` id whose upstream had since been renamed,
+ * which it could no longer route, and every request for it failed with "could
+ * not auto resolve a provider for the request". Firing it here (rather than
+ * awaiting it in the create path) keeps that fix while letting the attach reply
+ * go out immediately; the create reply carries the on-disk catalog and the live
+ * one lands for the next refresh of the picker. The throttle keeps a burst of
+ * creates — a drawer full of sessions, scheduled runs — from piling onto an
+ * endpoint that already answers slowly.
+ */
+export function refreshModelCatalogInBackground(runtime: CatalogRefresher | undefined): void {
+  if (!runtime || typeof runtime.refresh !== "function") return;
+  const now = Date.now();
+  if (lastBackgroundRefreshAt !== 0 && now - lastBackgroundRefreshAt < REFRESH_THROTTLE_MS) return;
+  // Stamped before the call so two creates in the same tick cannot both fire.
+  lastBackgroundRefreshAt = now;
+  void refreshModelCatalogOnce(runtime);
+}
+
+async function refreshCatalog(
+  runtime: CatalogRefresher | undefined,
+  opts: { allowNetwork: boolean },
+): Promise<void> {
   if (!runtime || typeof runtime.refresh !== "function") return;
   try {
-    await runtime.refresh({ allowNetwork: true });
+    await runtime.refresh(opts);
   } catch (e) {
     console.warn(`model catalog refresh failed: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -1028,7 +1077,11 @@ export class SessionService {
         // something to call: pi's refresh is a no-op for a provider with no
         // `refreshModels`, which is every `models.json` provider.
         installModelDiscovery(discoveryRuntime, this.defaults?.discovery);
+        // Only the offline read may hold up the reply. Awaiting the network pass
+        // here cost the landing ~9 s per session create (the /v1/models timeout),
+        // so the online one is fired and forgotten, throttled per runtime.
         await refreshModelCatalog(discoveryRuntime);
+        refreshModelCatalogInBackground(discoveryRuntime);
         return {
           ...(await createAgentSessionFromServices({
             services,

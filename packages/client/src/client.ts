@@ -460,8 +460,11 @@ export class UipiClient {
     // attached session left a session keyed `undefined` behind and a caller that
     // believed it had a session to prompt.
     if (m.type === "proto.error") throw new Error(m.message);
+    // `onAttached` already kicks off the listing (and the server pushes a fresh
+    // `proto.sessions` right after `proto.newSession`, see `replySessions`), so
+    // awaiting another `proto.listSessions` here only delayed the first prompt:
+    // each listing re-scans every JSONL session file on the server.
     await this.onAttached(m as AttachedMsg);
-    await this.refreshSessions();
   }
 
   async openSession(sessionFile: string): Promise<void> {
@@ -953,7 +956,13 @@ export class UipiClient {
     void this.refreshModels();
     void this.syncSkillsForCwd();
     this.emit();
-    await this.refreshSessions();
+    // Fire-and-forget: a listing costs the server a full rescan of every
+    // session file, and awaiting it here held `newSession`/`openSession`/
+    // `attachTo` — and with them the first prompt — for up to seconds. The
+    // request still goes out (attach alone gets no pushed listing, and the reply
+    // lands through `handle`), so `sessions` is current by the next tick, while
+    // a create/open additionally gets the server's own `proto.sessions` push.
+    void this.refreshSessions();
   }
 
   /**

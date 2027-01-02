@@ -5,12 +5,16 @@
 // one covers the wiring — that `installModelDiscovery` + pi's own
 // `refresh({ allowNetwork: true })` produces a `getAvailableSnapshot()` row that
 // `pi.setModel` can then resolve, which is exactly what the picker sends.
+//
+// Session create no longer awaits that online pass (see refreshModelCatalog in
+// src/sessions.ts), so these tests drive it explicitly through
+// `refreshModelCatalogOnce`, which is the awaited call the background refresh makes.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createAgentSessionServices } from "@earendil-works/pi-coding-agent";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installModelDiscovery, refreshModelCatalog } from "../src/sessions.js";
+import { installModelDiscovery, refreshModelCatalogOnce } from "../src/sessions.js";
 import type { DiscoveryRuntime } from "../src/sessions.js";
 
 function agentDir(providers: Record<string, unknown>): { agentDir: string; cwd: string } {
@@ -67,7 +71,7 @@ describe("discovery reaches the picker", () => {
     const runtime = services.modelRuntime as unknown as DiscoveryRuntime;
 
     installModelDiscovery(runtime, [{ provider: "disc", apiKey: "literal" }], () => {});
-    await refreshModelCatalog(runtime);
+    await refreshModelCatalogOnce(runtime);
 
     const ids = (runtime.getModels?.("disc") ?? []).map((m) => String(m.id));
     expect(ids).toContain("live/new");
@@ -88,7 +92,7 @@ describe("discovery reaches the picker", () => {
     const runtime = services.modelRuntime as unknown as DiscoveryRuntime;
 
     installModelDiscovery(runtime, [{ provider: "disc", apiKey: "literal" }], () => {});
-    await refreshModelCatalog(runtime);
+    await refreshModelCatalogOnce(runtime);
 
     const model = services.modelRuntime.getModel("disc", "curated/kept") as unknown as {
       maxTokens?: number;
@@ -110,7 +114,7 @@ describe("discovery reaches the picker", () => {
     const runtime = services.modelRuntime as unknown as DiscoveryRuntime;
 
     installModelDiscovery(runtime, [{ provider: "disc", apiKey: "literal" }], () => {});
-    await refreshModelCatalog(runtime);
+    await refreshModelCatalogOnce(runtime);
 
     expect(services.modelRuntime.getModel("disc", "live/new")).toBeDefined();
   });
@@ -128,7 +132,7 @@ describe("discovery reaches the picker", () => {
 
     const log = vi.fn();
     installModelDiscovery(runtime, [{ provider: "disc", apiKey: "literal" }], log);
-    await refreshModelCatalog(runtime);
+    await refreshModelCatalogOnce(runtime);
 
     // a provider that is down must not take its known models with it
     expect((runtime.getModels?.("disc") ?? []).map((m) => String(m.id))).toContain("curated/kept");
@@ -148,7 +152,7 @@ describe("discovery reaches the picker", () => {
     const runtime = services.modelRuntime as unknown as DiscoveryRuntime;
 
     installModelDiscovery(runtime, [{ provider: "disc", apiKey: "literal" }], () => {});
-    await refreshModelCatalog(runtime);
+    await refreshModelCatalogOnce(runtime);
 
     const ids = (runtime.getModels?.("disc") ?? []).map((m) => String(m.id));
     expect(ids).toEqual(expect.arrayContaining(["curated/kept", "live/new"]));
@@ -171,7 +175,7 @@ describe("discovery reaches the picker", () => {
     const runtime = services.modelRuntime as unknown as DiscoveryRuntime;
 
     installModelDiscovery(runtime, [{ provider: "disc", apiKey: "literal" }], () => {});
-    await refreshModelCatalog(runtime);
+    await refreshModelCatalogOnce(runtime);
     // a second, offline pass stands in for the racing background refresh
     await runtime.refresh({ allowNetwork: false });
 

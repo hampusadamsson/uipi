@@ -121,6 +121,35 @@ class FakeServer {
     } as S2C);
   }
 
+  /** withhold proto.listSessions replies until releaseListings() — proves no caller awaits one */
+  deferListSessions = false;
+  /** proto.listSessions frames the client sent since the last reset */
+  listSessionsRequests = 0;
+  private withheldListings: (() => void)[] = [];
+
+  /** Answer the listings {@link deferListSessions} held back. */
+  releaseListings(): void {
+    for (const r of this.withheldListings.splice(0)) r();
+  }
+
+  /** The session list a real server answers and pushes (see `replySessions`). */
+  sessionsPayload(): S2C {
+    return {
+      type: "proto.sessions",
+      sessions: [
+        {
+          sessionId: this.sessionId,
+          sessionFile: this.sessionFile,
+          displayName: "proj",
+          firstMessage: "hi",
+          mtime: 1,
+          live: true,
+          cwd: "/proj",
+        },
+      ],
+    } as S2C;
+  }
+
   /** every proto.detach the client sent, in order */
   detached: string[] = [];
   /** every proto.newSession the client sent, in order */
@@ -133,22 +162,13 @@ class FakeServer {
       socket.deliver({ ...m, ...(msg.id !== undefined ? { id: msg.id } : {}) } as S2C);
 
     switch (msg.type) {
-      case "proto.listSessions":
-        reply({
-          type: "proto.sessions",
-          sessions: [
-            {
-              sessionId: this.sessionId,
-              sessionFile: this.sessionFile,
-              displayName: "proj",
-              firstMessage: "hi",
-              mtime: 1,
-              live: true,
-              cwd: "/proj",
-            },
-          ],
-        } as S2C);
+      case "proto.listSessions": {
+        this.listSessionsRequests++;
+        const answer = () => reply(this.sessionsPayload());
+        if (this.deferListSessions) this.withheldListings.push(answer);
+        else answer();
         break;
+      }
       // The wire name is `proto.listModels` (dot). `proto/listModels` (slash)
       // was sent by the client and answered by the server with
       // `proto.error: unknown message`, which the client swallowed — so the
@@ -331,6 +351,10 @@ class FakeServer {
           followUp: [],
           sessionFile: this.sessionFile,
         } as S2C);
+        // real server: `replySessions` right after the attach snapshot, so the
+        // sidebar learns about a session it never listed (see
+        // packages/server/src/sessions.ts `newSession`)
+        if (msg.type !== "proto.attach") socket.push(this.sessionsPayload());
         break;
       case "proto.detach":
         // real server: the subscriber stops receiving frames; the session itself
@@ -573,6 +597,27 @@ describe("UipiClient headless", () => {
     expect(client.active?.cwd).toBe("/proj");
     expect(client.active?.messages).toHaveLength(1);
     expect(client.effectiveModel("sess-1")).toEqual({ provider: "p", modelId: "m" });
+  });
+
+  it("resolves newSession without awaiting a sessions or skills listing", async () => {
+    // one create used to cost three listings (the server's push plus two awaited
+    // requests), each a full JSONL rescan — the first prompt waited for them.
+    // `deferListSessions` holds back a reply that would otherwise land in the
+    // same microtask batch, so `flush()` separates the attach-time fetches from
+    // anything a caller awaited.
+    server.deferListSessions = true;
+    client.sessions = [];
+
+    // would hang if newSession waited for a proto.listSessions reply
+    await client.newSession("/proj");
+
+    // the attach-time refreshes are already on the wire but answered yet
+    await flush();
+    expect(server.listSessionsRequests).toBeGreaterThan(1);
+    // the server's own proto.sessions push (`replySessions`) fills the sidebar
+    // without any of those replies
+    expect(client.sessions).toHaveLength(1);
+    server.releaseListings();
   });
 
   it("carries the landing's role/model/thinking picks on the create", async () => {
@@ -1574,6 +1619,8 @@ describe("UipiClient headless", () => {
   describe("skill editing", () => {
     it("writeSkill sends the request and refreshes skills for the cwd", async () => {
       await client.newSession("/proj");
+      // the attach-time skills fetch is fire-and-forget now, so wait for it to land
+      await flush();
       expect(client.skills.map((s) => s.name)).toEqual(["commit", "deploy"]);
 
       await client.writeSkill("create", "review", "name: review", "Review the diff");
@@ -1590,6 +1637,7 @@ describe("UipiClient headless", () => {
 
     it("writeSkill refreshes even when the cwd did not change", async () => {
       await client.newSession("/proj");
+      await flush();
       expect(client.skills.map((s) => s.name)).toEqual(["commit", "deploy"]);
 
       await client.writeSkill("delete", "commit");
