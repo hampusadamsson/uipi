@@ -84,7 +84,9 @@ export async function refreshModelCatalog(runtime: CatalogRefresher | undefined)
  * endpoint takes longer than the per-provider timeout, so every awaited call
  * pays the full abort — ~9 s before the first message appeared on the landing.
  */
-export async function refreshModelCatalogOnce(runtime: CatalogRefresher | undefined): Promise<void> {
+export async function refreshModelCatalogOnce(
+  runtime: CatalogRefresher | undefined,
+): Promise<void> {
   await refreshCatalog(runtime, { allowNetwork: true });
 }
 
